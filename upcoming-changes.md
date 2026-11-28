@@ -16,10 +16,15 @@ None open.
 
 **Up next**
 
-Nothing planned: the next phase is chosen with the user from Then and Later below. Small items left from the
-0.5.0 reviews: I (a pinch adds a Measure point; to fix with Straighten's), AF (minimatch), and a test of Ignore
-Sky's mask mode. The next release's `webodmMinVersion` goes back to 4.0.0 unless its code needs a newer WebODM
-(the user's rule, 2026-11-28; CLAUDE.md), with the docs' "4.0.1 or later" to match.
+1. WebODM 4.1.0 and its Administration hooks (asked and planned 2026-11-28): the dev stack moved to 4.1.0, SplatMe's
+   admin page registered through `admin_menu()` and `settings_button_url()`, and a Node Settings item in SplatMe's
+   own menu instead of main.js's insertion. It ships with the next feature phase, not on its own (the user,
+   2026-11-28). See "29. WebODM 4.1.0 and its Administration hooks (planned 2026-11-28)".
+2. Then the next feature phase, chosen with the user from Then and Later below.
+
+Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix with Straighten's), AF
+(minimatch), and a test of Ignore Sky's mask mode. `webodmMinVersion` follows what the code needs (the user's rule,
+2026-11-28; CLAUDE.md): with phase 1 that is 4.0.1, for `Menu`'s `admin_only`.
 
 **Then**
 
@@ -5158,4 +5163,58 @@ bundle; Continue on the old node; the node's upgrade refused during a training, 
 Continue, busy node, a queued training and a worker restart on the new release; pages without console errors; the
 logs only the three takeovers. Cleaned up: no `smz-` container, volume or network; the `latest` tag back at
 976d3844; `splatme-node:relcheck` removed.
+
+### 29. WebODM 4.1.0 and its Administration hooks (planned 2026-11-28)
+
+**The request** (the user, 2026-11-28): WebODM 4.1.0 (released 2026-11-28, tag `v4.1.0` at 21fd59c7, image
+`webodm/webodm_webapp:4.1.0` at sha256:e26e23a6...) lets plugins register Administration items, so SplatMe's admin
+page is registered instead of inserted by main.js.
+
+**What 4.1.0 adds for plugins** (WebODM PR #2080, read in the diff v4.0.1..v4.1.0):
+- `PluginBase.admin_menu()`: `Menu` items listed under the side menu's Administration, after Application. WebODM
+  draws Administration only for staff (`user.is_staff`); an item with `admin_only` only for superusers. A plain link
+  (no submenu).
+- `PluginBase.settings_button_url()`: a cog button on the plugin's row in Administration → Plugins, for an enabled
+  plugin.
+
+**The rest of 4.1.0, as it touches SplatMe** (from the diff; to confirm live on the dev stack):
+- A new 3D viewer (ModelView rewritten, Potree updated, VR). It still loads `assets/splats/model.rad`, opens on
+  splats for `?t=splats` (WebODM's own Splats dialog links so), and keeps the point cloud at opacity 0 behind splats
+  (hidden on mobile). SplatMe's View in 3D links are unchanged.
+- `coreplugins/measure/volume.py`'s `calc_volume` returns a plain float (was numpy's): Measure's Volume reads
+  `output` the same.
+- `Units.js` gains a pitch unit; `unitSystem`, `onUnitSystemChanged` and their methods are unchanged.
+- Plugin translations (a plugin's `locale` folder; a plugin with one needs a restart): SplatMe has none.
+- No change to `requirements.txt`, Python or Django; `package.json` drops `tween.js` only.
+
+**Decisions** (the user, 2026-11-28):
+- WebODM older than 4.1.0 keeps a way to the page: not main.js's insertion into Administration but an item in
+  SplatMe's own menu (`main_menu()`, a hook every 4.x has), beneath Settings, named **Node Settings**. On 4.1.0 it
+  stays and links to the same page, SplatMe's under Administration.
+- Ships with the next feature phase, not as a release of its own.
+
+**Design**:
+1. The dev stack to 4.1.0 first (development is on the latest 4.x): `ignored/WebODM` at `v4.1.0`, `SM_WEBAPP_IMAGE`
+   in `dev/webodm.sh` at the 4.1.0 digest (pulled and confirmed), the stack restarted while no task processes, the
+   test database rebuilt. The suites run there before any change.
+2. `plugin.py`:
+   - `main_menu()`: SplatMe → Tasks, Settings, **Node Settings** (`/plugins/splatme/admin/`, the same icon as the
+     Administration item), with `admin_only` set so WebODM shows it to superusers only (4.0.1 and later honour it;
+     `Menu`'s `admin_only` argument exists from 4.0.1, so `webodmMinVersion` stays 4.0.1). Staff who are not
+     superusers reach the page through Administration on 4.1.0, as now, or by its URL on 4.0.x.
+   - `admin_menu()`: `Menu("SplatMe", "/plugins/splatme/admin/", "fa fa-splat fa-fw")`, for staff (as now).
+   - `settings_button_url()`: the same page.
+   - The page's own rule is unchanged: staff see it, superusers change it.
+3. `main.js`: `addAdminItem` removed; the Dashboard start and `revive` stay.
+4. Tests (Django): the menu has Node Settings with `admin_only`; `admin_menu()` and `settings_button_url()` give
+   the page; a superuser's Dashboard on 4.1.0 lists Administration → SplatMe once, a plain user's neither item.
+5. Docs: Getting Started and the admin page's references (Administration → SplatMe, and now SplatMe → Node
+   Settings and the cog in Plugins); CLAUDE.md's extension points list (`admin_menu`, `settings_button_url`) and its
+   note that main.js adds the item; the CHANGELOG's Unreleased section.
+6. Live (headless, on the dev stack at 4.1.0): the side menu as a superuser, a staff user and a plain user; the
+   Plugins cog; View in 3D on splats in the new viewer; Edit Splats' Measure, Volume included; no console errors.
+   Then the editor-check scenario of Measure once more.
+
+**Failure list**: none new: no unattended code changes. A WebODM older than 4.1.0 calls neither hook (PluginBase's
+defaults are not involved: an unknown method is never called), and the template filters `admin_only`.
 
