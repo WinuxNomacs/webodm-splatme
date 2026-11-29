@@ -53,8 +53,8 @@ Add any options you gave `./webodm.sh start`, such as `--port`, `--hostname`, `-
 
 Until this restart, SplatMe's pages fail now and then and tasks are not trained by themselves.
 
-**You should see**, after the restart: **SplatMe** in WebODM's side menu (with **Tasks** and **Settings**), and
-**SplatMe** under **Administration**.
+**You should see**, after the restart: **SplatMe** in WebODM's side menu (with **Tasks** and **Settings**, and
+**Node Settings** for staff), and on WebODM 4.1.0 or later **SplatMe** under **Administration**.
 
 ### 4. Install the Splat Node
 

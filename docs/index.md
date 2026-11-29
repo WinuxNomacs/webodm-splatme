@@ -9,7 +9,8 @@ WebODM can export a task's training data and display a trained splat model, but 
 hand in other software. SplatMe does that step: one button on its Tasks page trains a task's splats on a GPU and
 puts the model in the task's 3D view. A task can also be set to train by itself when its processing completes.
 Its editor crops a trained model and cleans it of floaters, and repairs WebODM's textured 3D model: it removes
-floating pieces and objects, fills holes, and straightens, smooths and moves surfaces.
+floating pieces and objects, fills holes, copies good patches over bad ones, and straightens, smooths and moves
+surfaces.
 
 ![A thermal task's trained splats in WebODM's 3D view](assets/screenshots/model.png)
 
@@ -34,7 +35,8 @@ and ideas go in the repository's [issues](https://github.com/WinuxNomacs/webodm-
 - [Editing Splats](editing.md): cropping a trained model, removing floaters, adjusting its colours, and
   downloading it.
 - [Editing the 3D Model](editing-model.md): cleaning up and repairing WebODM's textured model: removing floating
-  pieces and objects, filling holes, flattening, smoothing, straightening and moving surfaces, and cloning texture.
+  pieces and objects, filling holes, flattening, smoothing, straightening and moving surfaces, cloning texture, and
+  copying patches of the model.
 - [The Splat Node](splat-node.md): the GPU container, its trainers, settings, API, licences and source, and HTTPS to a node on another
   machine.
 - [How It Works](how-it-works.md): what SplatMe takes from WebODM, and how OpenSplat and LichtFeld Studio train a model
