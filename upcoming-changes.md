@@ -23,8 +23,8 @@ None open.
 2. Then the next feature phase, chosen with the user from Then and Later below.
 
 Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix with Straighten's), AF
-(minimatch), and a test of Ignore Sky's mask mode. `webodmMinVersion` follows what the code needs (the user's rule,
-2026-11-28; CLAUDE.md): with phase 1 that is 4.0.1, for `Menu`'s `admin_only`.
+(minimatch), and a test of Ignore Sky's mask mode. SplatMe supports WebODM 4.0.0 and later (the user, 2026-11-28): with
+phase 1, `webodmMinVersion` goes back to 4.0.0 and the docs' "4.0.1 or later" with it.
 
 **Then**
 
@@ -5199,9 +5199,11 @@ page is registered instead of inserted by main.js.
    test database rebuilt. The suites run there before any change.
 2. `plugin.py`:
    - `main_menu()`: SplatMe → Tasks, Settings, **Node Settings** (`/plugins/splatme/admin/`, the same icon as the
-     Administration item), with `admin_only` set so WebODM shows it to superusers only (4.0.1 and later honour it;
-     `Menu`'s `admin_only` argument exists from 4.0.1, so `webodmMinVersion` stays 4.0.1). Staff who are not
-     superusers reach the page through Administration on 4.1.0, as now, or by its URL on 4.0.x.
+     Administration item), with `admin_only` set as an attribute after the `Menu` is made: 4.0.1 and later show it
+     to superusers only; 4.0.0's `Menu` has no such argument (passing it would stop the plugin loading) and its
+     template shows the item to everyone, where a plain user gets the page's refusal. SplatMe supports 4.0.0 and
+     later (the user, 2026-11-28): `webodmMinVersion` goes back to 4.0.0, and the docs say 4.0.0 or later. Staff who
+     are not superusers reach the page through Administration on 4.1.0, as now, or by its URL on 4.0.x.
    - `admin_menu()`: `Menu("SplatMe", "/plugins/splatme/admin/", "fa fa-splat fa-fw")`, for staff (as now).
    - `settings_button_url()`: the same page.
    - The page's own rule is unchanged: staff see it, superusers change it.

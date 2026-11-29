@@ -26,7 +26,8 @@ it short; edit in place.
   - The manifest says `"experimental": true` until the user decides otherwise; licence AGPL-3.0.
   - The guide's "no tests unless asked" does not apply: the user's rules ask for tests.
 - **WebODM 4.0.1, Docker installs** (Python 3.14, Django 5.2, DRF 3.18): `webodmMinVersion` is 4.0.1 and Ruff
-  targets py314. `webodmMinVersion` is raised only when SplatMe's code needs a newer WebODM than 4.0.0, and stays
+  targets py314. SplatMe supports WebODM 4.0.0 and later (the user, 2026-11-28; 0.5.0 says 4.0.1, to be lowered with
+  the next release). `webodmMinVersion` is raised only when SplatMe's code needs a newer WebODM than 4.0.0, and stays
   there until code needs more; otherwise SplatMe is taken to work on any 4.x. Development and each release are tested
   on WebODM's latest 4.x release (the dev stack's pin). A user with a problem is asked to update WebODM and SplatMe
   to their latest releases first (the user's rule, 2026-11-28). 0.5.0's 4.0.1 came from a misreading of this rule,
