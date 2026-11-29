@@ -123,6 +123,31 @@ def glb_json(path):
     return json.loads(data[20 : 20 + length])
 
 
+def view_projection(eye, target, fov=50.0, aspect=1.0):
+    """A camera's view-projection matrix as three.js gives it (16 numbers, column-major), looking from eye at target."""
+    eye, target = np.array(eye, dtype=float), np.array(target, dtype=float)
+    zc = (eye - target) / np.linalg.norm(eye - target)
+    up = np.array([0.0, 1.0, 0.0]) if abs(zc[2]) > 0.99 else np.array([0.0, 0.0, 1.0])
+    xc = np.cross(up, zc)
+    xc /= np.linalg.norm(xc)
+    yc = np.cross(zc, xc)
+    v = np.identity(4)
+    v[0, :3], v[1, :3], v[2, :3] = xc, yc, zc
+    v[:3, 3] = -v[:3, :3] @ eye
+    f, near, far = 1 / math.tan(math.radians(fov) / 2), 0.1, 1000.0
+    p = np.zeros((4, 4))
+    p[0, 0], p[1, 1] = f / aspect, f
+    p[2, 2], p[2, 3], p[3, 2] = (far + near) / (near - far), 2 * far * near / (near - far), -1
+    return [float(x) for x in (p @ v).flatten(order="F")]
+
+
+def screen_of(m, point):
+    """Where a point is on the screen of a view-projection matrix (column-major): [x, y], -1 to 1."""
+    x, y, z = point
+    w = m[3] * x + m[7] * y + m[11] * z + m[15]
+    return [(m[0] * x + m[4] * y + m[8] * z + m[12]) / w, (m[1] * x + m[5] * y + m[9] * z + m[13]) / w]
+
+
 def make_textured_model(task, offset=(1000.0, 2000.0), bump=0.0, hole=False, unit=1.0):
     """
     A textured model as WebODM's texturing writes one, small: a GLB (no Draco, one primitive per material) with its
@@ -727,6 +752,41 @@ class TestSplatMe(BootTestCase):
         res = self.client.post(f"{API}/task/{task.id}/model-apply")
         self.assertEqual(res.data["apply"]["state"], "completed", res.data)
         self.assertFalse(os.path.exists(texture))
+
+    def test_clone_patch_is_checked_kept_in_the_tasks_projection_and_copies_its_source_in_the_update(self):
+        task = make_task(self.user)
+        folder = make_textured_model(task)
+        # Seen from straight above the grid's middle; the source the square at (0, 0), its copy over the square at
+        # (2, 2), taking its place
+        eye, target = [1.5, 1.5, 10.0], [1.5, 1.5, 0.0]
+        view = view_projection(eye, target)
+        ring = [screen_of(view, p) for p in ([0.05, 0.05, 0], [0.95, 0.05, 0], [0.95, 0.95, 0], [0.05, 0.95, 0])]
+        source = {"shape": "rectangle", "ring": ring, "aspect": 1, "depth": 0.1, "view": view, "camera": {"position": eye, "target": target}}
+        copy = {"at": [2.5, 2.5, 0], "normal": [0, 0, 1], "turn": 0, "raise": 0, "mode": "replace"}
+        patch = {"type": "clonepatch", "source": source, "copies": [copy]}
+        for bad in ({**patch, "source": {**source, "shape": "star"}}, {**patch, "source": {**source, "ring": ring[:2]}},
+                    {**patch, "source": {**source, "depth": -1}}, {**patch, "source": {**source, "view": view[:15]}},
+                    {**patch, "copies": []}, {**patch, "copies": [{**copy, "mode": "melt"}]}, {**patch, "copies": [{**copy, "normal": [0, 0, 0]}]},
+                    {**patch, "copies": [copy] * (meshes.MAX_COPIES + 1)}, {**patch, "copies": [{**copy, "raise": 21}]},
+                    {**patch, "source": {"shape": "circle", "centre": [0, 0], "radius": 0, "view": view}}):
+            self.assertEqual(self.model_edits(task, [bad]).status_code, 400, bad)
+        res = self.model_edits(task, [patch])
+        self.assertEqual(res.status_code, 200, res.data)
+        stored = edits.store().get_json(meshes.edits_key(task.id))
+        self.assertEqual(stored[0]["copies"][0]["at"], [1002.5, 2002.5, 0])
+        self.assertEqual(stored[0]["source"]["camera"]["position"], [1001.5, 2001.5, 10.0])
+        given = meshes.get(task)[0]
+        self.assertEqual(given["copies"], [copy])
+        self.assertEqual(given["source"]["ring"], ring)
+        for got, sent in zip(given["source"]["view"], view):
+            self.assertAlmostEqual(got, sent, places=5)
+
+        res = self.client.post(f"{API}/task/{task.id}/model-apply")
+        self.assertEqual(res.data["apply"]["state"], "completed", res.data)
+        self.assertEqual(res.data["apply"]["copied"], 2)  # the source square's two triangles
+        self.assertEqual(res.data["apply"]["removed"], 2)  # the square under the copy
+        self.assertEqual(res.data["apply"]["triangles"], 19)
+        self.assertEqual(obj_faces(os.path.join(folder, meshes.OBJ)), 19)
 
     def test_the_surface_brush_is_checked_shifted_with_the_model_and_applied_by_the_update(self):
         task = make_task(self.user)

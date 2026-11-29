@@ -1425,6 +1425,326 @@ function paint(surface, state, edit, fill){
     }
 }
 
+// Clone Patch: a source selected on the screen (a rectangle, circle or polygon, with its view and a depth) copied, its
+// triangles and their texture as they are, to places on the surface; each copy filling the holes under it (fill) or
+// taking the place of the surface under it (replace). The edit: {type: "clonepatch", source: {shape, ring: [[x, y],
+// ...] (rectangle, polygon: the screen's -1 to 1) or centre [x, y] and radius (circle: in units of half the screen's
+// height, x scaled by aspect), aspect, view (the camera's view-projection matrix, 16 numbers, column-major), camera
+// {position, target}, depth (metres behind the surface)}, copies: [{at [x, y, z] (the surface where it goes), normal
+// (that surface's, facing the view), turn (degrees about the normal, counter-clockwise), raise (metres along it),
+// mode: "fill" | "replace"}]}
+export const PATCH_RESOLUTION = 256;  // cells across the longer side of the source's box on the screen: its z-buffer
+export const PATCH_FRONT = 0.05;  // metres behind the nearest surface that still count as its face (the plane fitted)
+export const MAX_PATCH_TRIANGLES = 200000;  // a source with more copies nothing
+export const MAX_COPIES = 50;  // copies an edit places
+export const PATCH_CELL = 0.05;  // metres: the cells a copy's footprint is found in, on its plane
+export const PATCH_BAND = 0.3;  // metres off a copy's heights (along its normal) the surface under it is looked for
+export const PATCH_FEATHER = 0.05;  // metres: the blend of Fill's texture at its edge
+
+// Where a point is on a source's screen: [x, y, w] (w its distance along the view), or null behind the camera
+function onSourceScreen(m, x, y, z){
+    const w = m[3] * x + m[7] * y + m[11] * z + m[15];
+    if (w <= 0) return null;
+    return [(m[0] * x + m[4] * y + m[8] * z + m[12]) / w, (m[1] * x + m[5] * y + m[9] * z + m[13]) / w, w];
+}
+// Whether a screen point is inside a source's shape
+function inSource(source, x, y){
+    if (source.shape === "circle"){
+        const dx = (x - source.centre[0]) * source.aspect, dy = y - source.centre[1];
+        return dx * dx + dy * dy <= source.radius * source.radius;
+    }
+    const ring = source.ring;
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++){
+        const [xi, yi] = ring[i], [xj, yj] = ring[j];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+}
+// A source's box on the screen: [x0, y0, x1, y1]
+function sourceBox(source){
+    if (source.shape === "circle"){
+        const rx = source.radius / source.aspect, r = source.radius;
+        return [source.centre[0] - rx, source.centre[1] - r, source.centre[0] + rx, source.centre[1] + r];
+    }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of source.ring){
+        x0 = Math.min(x0, x);
+        y0 = Math.min(y0, y);
+        x1 = Math.max(x1, x);
+        y1 = Math.max(y1, y);
+    }
+    return [x0, y0, x1, y1];
+}
+
+// A source's triangles: the kept ones whose centres are inside its shape on its screen and no farther behind the
+// surface there than its depth, the surface being the nearest kept triangle at that place on the screen (a z-buffer
+// of the triangles over the shape's box, PATCH_RESOLUTION cells across, drawn as the GPU would). {faces (Int32Array),
+// front (Int32Array: of them, those within PATCH_FRONT of the surface: its face)}, or null when none
+export function patchSelection(surface, positions, kept, source){
+    const { faces } = surface, n = faces.length / 3, m = source.view;
+    const [bx0, by0, bx1, by1] = sourceBox(source);
+    const size = Math.max(bx1 - bx0, by1 - by0, 1e-9) / PATCH_RESOLUTION;
+    const nx = Math.ceil((bx1 - bx0) / size) + 1, ny = Math.ceil((by1 - by0) / size) + 1;
+    const depthAt = new Float32Array(nx * ny).fill(Infinity);
+    const sx = [0, 0, 0], sy = [0, 0, 0], sw = [0, 0, 0];
+    for (let f = 0; f < n; f++){
+        if (!kept[f]) continue;
+        let behind = false, lo = Infinity, hi = -Infinity, lo2 = Infinity, hi2 = -Infinity;
+        for (let k = 0; k < 3; k++){
+            const v = 3 * faces[3 * f + k], q = onSourceScreen(m, positions[v], positions[v + 1], positions[v + 2]);
+            if (!q){
+                behind = true;
+                break;
+            }
+            sx[k] = (q[0] - bx0) / size;
+            sy[k] = (q[1] - by0) / size;
+            sw[k] = q[2];
+            lo = Math.min(lo, sx[k]);
+            hi = Math.max(hi, sx[k]);
+            lo2 = Math.min(lo2, sy[k]);
+            hi2 = Math.max(hi2, sy[k]);
+        }
+        if (behind || hi < 0 || lo > nx - 1 || hi2 < 0 || lo2 > ny - 1) continue;
+        const i0 = Math.max(0, Math.ceil(lo - 0.5)), i1 = Math.min(nx - 1, Math.floor(hi + 0.5));
+        const j0 = Math.max(0, Math.ceil(lo2 - 0.5)), j1 = Math.min(ny - 1, Math.floor(hi2 + 0.5));
+        const area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
+        if ((i0 >= i1 && j0 >= j1) || Math.abs(area) < 1e-12){
+            // Smaller than a cell (or edge on): its nearest corner marks the cells its box touches
+            const w = Math.min(sw[0], sw[1], sw[2]);
+            for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (w < depthAt[j * nx + i]) depthAt[j * nx + i] = w;
+            continue;
+        }
+        for (let j = j0; j <= j1; j++){
+            for (let i = i0; i <= i1; i++){
+                const a = ((sx[1] - i) * (sy[2] - j) - (sx[2] - i) * (sy[1] - j)) / area;
+                const b = ((sx[2] - i) * (sy[0] - j) - (sx[0] - i) * (sy[2] - j)) / area;
+                const c = 1 - a - b;
+                if (a < -1e-6 || b < -1e-6 || c < -1e-6) continue;
+                const w = 1 / (a / sw[0] + b / sw[1] + c / sw[2]);  // as the view draws it (perspective-correct)
+                if (w < depthAt[j * nx + i]) depthAt[j * nx + i] = w;
+            }
+        }
+    }
+    const chosen = [], front = [];
+    const depth = Math.max(0, source.depth || 0);
+    for (let f = 0; f < n; f++){
+        if (!kept[f]) continue;
+        const a = 3 * faces[3 * f], b = 3 * faces[3 * f + 1], c = 3 * faces[3 * f + 2];
+        const q = onSourceScreen(m, (positions[a] + positions[b] + positions[c]) / 3, (positions[a + 1] + positions[b + 1] + positions[c + 1]) / 3,
+            (positions[a + 2] + positions[b + 2] + positions[c + 2]) / 3);
+        if (!q || q[0] < bx0 || q[0] > bx1 || q[1] < by0 || q[1] > by1 || !inSource(source, q[0], q[1])) continue;
+        const nearest = depthAt[Math.round((q[1] - by0) / size) * nx + Math.round((q[0] - bx0) / size)];
+        if (q[2] > nearest + depth + PATCH_FRONT) continue;
+        chosen.push(f);
+        if (q[2] <= nearest + PATCH_FRONT) front.push(f);
+    }
+    if (!chosen.length) return null;
+    return {faces: Int32Array.from(chosen), front: Int32Array.from(front)};
+}
+
+// A source's plane: fitted to its face, facing its camera: {point, normal, u, v (planeFrame's), bottom (metres along
+// the normal from the plane to its lowest corner, 0 or less)}, or null
+export function patchPlane(surface, positions, selection, source){
+    const { faces } = surface;
+    const frontVertices = new Set();
+    for (const f of selection.front.length >= 2 ? selection.front : selection.faces) for (let k = 0; k < 3; k++) frontVertices.add(faces[3 * f + k]);
+    const plane = fitPlane(positions, [...frontVertices]);
+    if (!plane) return null;
+    let normal = plane.normal;
+    const camera = source.camera;
+    if (camera){
+        const toward = [0, 1, 2].map(i => camera.position[i] - plane.point[i]);
+        if (normal[0] * toward[0] + normal[1] * toward[1] + normal[2] * toward[2] < 0) normal = normal.map(x => -x);
+    }
+    let bottom = 0;
+    for (const f of selection.faces){
+        for (let k = 0; k < 3; k++){
+            const v = 3 * faces[3 * f + k];
+            bottom = Math.min(bottom, (positions[v] - plane.point[0]) * normal[0] + (positions[v + 1] - plane.point[1]) * normal[1] + (positions[v + 2] - plane.point[2]) * normal[2]);
+        }
+    }
+    return {point: plane.point, normal, ...planeFrame(normal), bottom};
+}
+
+// A copy's place for a source point: the point's place on the source's plane (across, up it, off it) put the same
+// way on the copy's plane about where it goes, turned by its turn (as Clone Texture's patch turns, so Fill's texture
+// meets the copy's own), raised along its normal. base: where on the source's plane the copy's place is (its face's
+// point for Fill, at its bottom for Replace, so an object stands on the surface where it goes)
+export function copyTransform(plane, copy){
+    const normal = unit(copy.normal), frame = planeFrame(normal);
+    const turn = (copy.turn || 0) * Math.PI / 180, cs = Math.cos(turn), sn = Math.sin(turn);
+    const base = copy.mode === "replace" ? plane.point.map((x, i) => x + plane.bottom * plane.normal[i]) : plane.point;
+    const raise = copy.raise || 0;
+    return (x, y, z) => {
+        const d = [x - base[0], y - base[1], z - base[2]];
+        const s1 = d[0] * plane.u[0] + d[1] * plane.u[1] + d[2] * plane.u[2];
+        const s2 = d[0] * plane.v[0] + d[1] * plane.v[1] + d[2] * plane.v[2];
+        const h = d[0] * plane.normal[0] + d[1] * plane.normal[1] + d[2] * plane.normal[2] + raise;
+        const a = cs * s1 - sn * s2, b = sn * s1 + cs * s2;
+        return [0, 1, 2].map(i => copy.at[i] + a * frame.u[i] + b * frame.v[i] + h * normal[i]);
+    };
+}
+
+// A copy's footprint on its plane: the cells (PATCH_CELL) its triangles cover, seen along its normal, and its
+// heights along it. {cells: Set of "i,j", lo, hi, reach (metres from where it goes to its farthest corner)}
+function footprint(copyPositions, at, frame, normal){
+    const cells = new Set();
+    let lo = Infinity, hi = -Infinity, reach = 0;
+    const local = (i) => {
+        const d = [copyPositions[3 * i] - at[0], copyPositions[3 * i + 1] - at[1], copyPositions[3 * i + 2] - at[2]];
+        return [(d[0] * frame.u[0] + d[1] * frame.u[1] + d[2] * frame.u[2]) / PATCH_CELL, (d[0] * frame.v[0] + d[1] * frame.v[1] + d[2] * frame.v[2]) / PATCH_CELL,
+            d[0] * normal[0] + d[1] * normal[1] + d[2] * normal[2], Math.hypot(...d)];
+    };
+    for (let t = 0; t < copyPositions.length / 9; t++){
+        const q = [local(3 * t), local(3 * t + 1), local(3 * t + 2)];
+        for (const p of q){
+            lo = Math.min(lo, p[2]);
+            hi = Math.max(hi, p[2]);
+            reach = Math.max(reach, p[3]);
+            cells.add(Math.floor(p[0]) + "," + Math.floor(p[1]));
+        }
+        triangleCells(q, key => cells.add(key));
+    }
+    return {cells, lo, hi, reach};
+}
+// The cells a triangle covers on a plane (its corners in cells: [[i, j], ...]): its corners', its middle's, and those
+// it crosses when wider than a cell, each given to add as "i,j"
+function triangleCells(q, add){
+    add(Math.floor((q[0][0] + q[1][0] + q[2][0]) / 3) + "," + Math.floor((q[0][1] + q[1][1] + q[2][1]) / 3));
+    for (const p of q) add(Math.floor(p[0]) + "," + Math.floor(p[1]));
+    const i0 = Math.floor(Math.min(q[0][0], q[1][0], q[2][0])), i1 = Math.floor(Math.max(q[0][0], q[1][0], q[2][0]));
+    const j0 = Math.floor(Math.min(q[0][1], q[1][1], q[2][1])), j1 = Math.floor(Math.max(q[0][1], q[1][1], q[2][1]));
+    if (i1 - i0 > 1 || j1 - j0 > 1){
+        rasterise([q[0][0] - i0, q[0][1] - j0], [q[1][0] - i0, q[1][1] - j0], [q[2][0] - i0, q[2][1] - j0], i1 - i0 + 1, j1 - j0 + 1,
+            (x, y) => add((x + i0) + "," + (y + j0)));
+    }
+}
+
+// A Clone Patch edit on the state: its source's triangles found (as the surface is at this point of the list),
+// then each copy placed, filling or replacing as its mode says
+function clonePatch(surface, state, edit){
+    const { kept, positions } = state;
+    const selection = patchSelection(surface, positions, kept, edit.source);
+    if (!selection || selection.faces.length > MAX_PATCH_TRIANGLES) return;
+    const plane = patchPlane(surface, positions, selection, edit.source);
+    if (!plane) return;
+    const { faces } = surface;
+    const at = state.at = state.at || centres(faces, positions);
+    for (const copy of edit.copies.slice(0, MAX_COPIES)){
+        const move = copyTransform(plane, copy);
+        const copyPositions = new Float64Array(selection.faces.length * 9);
+        selection.faces.forEach((f, t) => {
+            for (let k = 0; k < 3; k++){
+                const v = 3 * faces[3 * f + k];
+                copyPositions.set(move(positions[v], positions[v + 1], positions[v + 2]), 9 * t + 3 * k);
+            }
+        });
+        const normal = unit(copy.normal), frame = planeFrame(normal);
+        const print = footprint(copyPositions, copy.at, frame, normal);
+        // The surface under the copy: kept triangles whose centres are in its cells, within PATCH_BAND of its heights
+        // (under); and the cells any kept triangle within that band covers (covered: where there is no hole)
+        const under = [], covered = new Set();
+        const local = v => {
+            const d = [positions[v] - copy.at[0], positions[v + 1] - copy.at[1], positions[v + 2] - copy.at[2]];
+            return [(d[0] * frame.u[0] + d[1] * frame.u[1] + d[2] * frame.u[2]) / PATCH_CELL, (d[0] * frame.v[0] + d[1] * frame.v[1] + d[2] * frame.v[2]) / PATCH_CELL];
+        };
+        const visit = f => {
+            if (!kept[f]) return;
+            const d = [at.xs[f] - copy.at[0], at.ys[f] - copy.at[1], at.zs[f] - copy.at[2]];
+            const h = d[0] * normal[0] + d[1] * normal[1] + d[2] * normal[2];
+            if (h < print.lo - PATCH_BAND || h > print.hi + PATCH_BAND) return;
+            if (copy.mode !== "replace") triangleCells([0, 1, 2].map(k => local(3 * faces[3 * f + k])), key => covered.add(key));
+            const key = Math.floor((d[0] * frame.u[0] + d[1] * frame.u[1] + d[2] * frame.u[2]) / PATCH_CELL) + "," +
+                Math.floor((d[0] * frame.v[0] + d[1] * frame.v[1] + d[2] * frame.v[2]) / PATCH_CELL);
+            if (print.cells.has(key)) under.push(f);
+        };
+        const seen = new Uint8Array(state.n);
+        nearSegment(gridOf(surface, state), copy.at, copy.at, print.reach + PATCH_BAND + state.shift, f => {
+            if (!seen[f]){
+                seen[f] = 1;
+                visit(f);
+            }
+        });
+        const keepCopy = new Uint8Array(selection.faces.length).fill(1);
+        if (copy.mode === "replace"){
+            for (const f of under) kept[f] = 0;
+        } else {
+            // Fill: the copy's triangles only where no surface is under it (and a cell round those, so it overlaps
+            // the hole's rim rather than leaving a crack), the surface under the rest retextured from the source
+            const open = cell => !covered.has(cell);
+            for (let t = 0; t < selection.faces.length; t++){
+                const c = [0, 1].map(axis => {
+                    let s = 0;
+                    for (let k = 0; k < 3; k++){
+                        const d = [0, 1, 2].map(i => copyPositions[9 * t + 3 * k + i] - copy.at[i]);
+                        s += d[0] * frame[axis ? "v" : "u"][0] + d[1] * frame[axis ? "v" : "u"][1] + d[2] * frame[axis ? "v" : "u"][2];
+                    }
+                    return Math.floor(s / 3 / PATCH_CELL);
+                });
+                let nearHole = false;
+                for (let di = -1; di <= 1 && !nearHole; di++) for (let dj = -1; dj <= 1 && !nearHole; dj++) if (open((c[0] + di) + "," + (c[1] + dj))) nearHole = true;
+                if (!nearHole) keepCopy[t] = 0;
+            }
+            if (under.length){
+                const patch = Math.min(20, Math.max(0.1, 2 * print.reach + 0.1));
+                state.clones.push([{op: "clone", source: plane.point, sourceNormal: plane.normal, patch, feather: PATCH_FEATHER,
+                    spin: copy.turn || 0, anchor: copy.at, normal}, Int32Array.from(under)]);
+            }
+        }
+        state.copies.push({faces: selection.faces, positions: copyPositions, kept: keepCopy});
+    }
+}
+
+// The copies' triangles a later edit removes or puts back (a shape, the brush's Remove and Restore): the others
+// (moving, smoothing) leave copies as they are
+function editCopies(state, edit, applyShape){
+    for (const copy of state.copies){
+        const count = copy.faces.length, p = copy.positions;
+        const xs = new Float64Array(count), ys = new Float64Array(count), zs = new Float64Array(count);
+        for (let t = 0; t < count; t++){
+            xs[t] = (p[9 * t] + p[9 * t + 3] + p[9 * t + 6]) / 3;
+            ys[t] = (p[9 * t + 1] + p[9 * t + 4] + p[9 * t + 7]) / 3;
+            zs[t] = (p[9 * t + 2] + p[9 * t + 5] + p[9 * t + 8]) / 3;
+        }
+        if (edit.type === "paint"){
+            for (const stroke of edit.strokes){
+                const r2 = stroke.radius * stroke.radius;
+                for (let t = 0; t < count; t++) if (stroke2(stroke, xs[t], ys[t], zs[t]) <= r2) copy.kept[t] = edit.op === "restore" ? 1 : 0;
+            }
+        } else applyShape(xs, ys, zs, edit, copy.kept, null);
+    }
+}
+
+// The copies as each piece draws them: [{piece, positions (Float32Array), uvs (Float32Array or null), indices}], the
+// kept triangles of every copy whose source triangles are that piece's, with their own uvs (a copy keeps its texture)
+export function copyPieces(pieces, surface, copies){
+    const lists = pieces.map(() => []);
+    for (const copy of copies){
+        for (let t = 0; t < copy.faces.length; t++) if (copy.kept[t]) lists[surface.pieceOf[copy.faces[t]]].push([copy, t]);
+    }
+    const out = [];
+    lists.forEach((list, k) => {
+        if (!list.length) return;
+        const piece = pieces[k], positions = new Float32Array(list.length * 9), uvs = piece.uvs ? new Float32Array(list.length * 6) : null;
+        const indices = new Uint32Array(list.length * 3);
+        list.forEach(([copy, t], j) => {
+            const local = surface.localOf[copy.faces[t]];
+            for (let c = 0; c < 3; c++){
+                for (let i = 0; i < 3; i++) positions[9 * j + 3 * c + i] = copy.positions[9 * t + 3 * c + i];
+                if (uvs){
+                    const corner = piece.indices[3 * local + c];
+                    uvs[6 * j + 2 * c] = piece.uvs[2 * corner];
+                    uvs[6 * j + 2 * c + 1] = piece.uvs[2 * corner + 1];
+                }
+                indices[3 * j + c] = 3 * j + c;
+            }
+        });
+        out.push({piece: k, positions, uvs, indices});
+    });
+    return out;
+}
+
 // applyEdits a step at a time, so that a caller can keep the state between edits (createPreview): the state before
 // any edit, one edit applied to it, and the result. copyEdits: a state to go on from without changing this one.
 export function startEdits(surface){
@@ -1440,11 +1760,13 @@ export function startEdits(surface){
         grid: null,  // the grid made again after the vertices moved far ({cells, base: the positions it was made from}),
                      // or the surface's own (paintGrid)
         clones: [],  // [edit, the triangles it covered (Int32Array)]
+        copies: [],  // Clone Patch's: [{faces: its source triangles, positions: 9 a triangle, kept: Uint8Array per triangle}]
     };
 }
 export function copyEdits(state){
     return {...state, kept: state.kept.slice(), positions: state.positions.slice(), fills: state.fills.slice(),
-        fillClone: state.fillClone.slice(), fillDetail: state.fillDetail.slice(), clones: state.clones.slice()};
+        fillClone: state.fillClone.slice(), fillDetail: state.fillDetail.slice(), clones: state.clones.slice(),
+        copies: state.copies.map(copy => ({...copy, kept: copy.kept.slice()}))};
 }
 export function applyEdit(surface, state, edit, applyShape){
     const { n, kept, positions, fills } = state;
@@ -1467,7 +1789,13 @@ export function applyEdit(surface, state, edit, applyShape){
             }
         }
     };
-    if (edit.type === "paint"){
+    // A shape or the brush's Remove or Restore acts on the copies Clone Patch placed before it, as on the surface
+    if (state.copies.length && (edit.op === "delete" || (edit.type === "paint" && (edit.op === "delete" || edit.op === "restore")))){
+        editCopies(state, edit, applyShape);
+    }
+    if (edit.type === "clonepatch"){
+        clonePatch(surface, state, edit);
+    } else if (edit.type === "paint"){
         paint(surface, state, edit, fill);
     } else if (edit.op === "object"){
         // The object toward the view: up for a polygon (seen from above), toward the camera for a lasso; of what the
@@ -1569,8 +1897,10 @@ export function finishEdits(surface, state){
     // The triangles near a point (for the texture cache's keys: cloneParts), through the grid as it is now
     const now = gridOf(surface, state), shift = state.shift;
     const near = state.shift > PAINT_FAR ? null : (point, reach, visit) => nearSegment(now, point, point, reach + shift, visit);
+    const copies = state.copies.filter(copy => copy.kept.some(Boolean));
+    const copied = copies.reduce((sum, copy) => sum + copy.kept.reduce((s, k) => s + k, 0), 0);
     return {kept, positions, removed, floating: state.floating, flattened: state.flattened, fills, added, moved: state.moved,
-        clones: cloned, cloneOf, cloned: clonedCount, near};
+        clones: cloned, cloneOf, cloned: clonedCount, near, copies, copied};
 }
 
 // The edits' result kept between calls, for a view that shows them as they change: preview(edits) answers
@@ -1606,6 +1936,7 @@ export function createPreview(surface, applyShape){
 // corners no kept triangle uses left out: [{piece: its number, positions: Float32Array, uvs: Float32Array or null,
 // indices: Uint32Array}]
 export function editedPieces(pieces, surface, result){
+    const made = new Map((result.copies && result.copies.length ? copyPieces(pieces, surface, result.copies) : []).map(c => [c.piece, c]));
     const triangles = pieces.map(() => []);
     for (let f = 0; f < result.kept.length; f++){
         if (result.kept[f] && !(result.cloneOf && result.cloneOf[f] >= 0)) triangles[surface.pieceOf[f]].push(surface.localOf[f]);
@@ -1637,7 +1968,25 @@ export function editedPieces(pieces, surface, result){
             }
         }
         return {piece: k, positions, uvs, indices};
-    });
+    }).map(edited => withCopies(edited, made.get(edited.piece)));
+}
+// A piece's triangles with its copies' after them (copyPieces'), or as they are
+function withCopies(edited, copies){
+    if (!copies) return edited;
+    const corners = edited.positions.length / 3;
+    const positions = new Float32Array(edited.positions.length + copies.positions.length);
+    positions.set(edited.positions);
+    positions.set(copies.positions, edited.positions.length);
+    let uvs = null;
+    if (edited.uvs){
+        uvs = new Float32Array(edited.uvs.length + copies.uvs.length);
+        uvs.set(edited.uvs);
+        uvs.set(copies.uvs, edited.uvs.length);
+    }
+    const indices = new Uint32Array(edited.indices.length + copies.indices.length);
+    indices.set(edited.indices);
+    for (let i = 0; i < copies.indices.length; i++) indices[edited.indices.length + i] = copies.indices[i] + corners;
+    return {...edited, positions, uvs, indices};
 }
 
 // Each fill's colours: an [r, g, b] (0 to 255) for each vertex of its rim, the model's texture there, from a corner

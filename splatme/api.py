@@ -110,7 +110,7 @@ def describe(request, task, job):
     return summary(request, task, job, can_train(request, task))
 
 
-MODEL_APPLY_PUBLIC = ("state", "status", "error", "user", "started", "finished", "removed", "flattened", "moved", "filled", "added", "cloned", "triangles")
+MODEL_APPLY_PUBLIC = ("state", "status", "error", "user", "started", "finished", "removed", "flattened", "moved", "filled", "added", "cloned", "copied", "triangles")
 
 
 def describe_model_apply(record):

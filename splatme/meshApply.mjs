@@ -7,7 +7,7 @@
 //   node meshApply.mjs <original.glb> <original.mtl> <edits.json> <out folder>
 //
 // It writes model.glb, model.obj, model.mtl and report.json ({triangles, removed, floating, flattened, moved, filled,
-// added, cloned})
+// added, cloned, copied})
 // into the out folder, with FILL_TEXTURE when the edits fill holes and CLONE_TEXTURE when they clone texture (each a
 // material of its own after the model's: a JPEG inside the GLB), and exits 1 with the reason on stderr when it cannot. WEBODM_DIR: where WebODM's
 // node_modules are (/webodm).
@@ -194,7 +194,7 @@ async function main(){
     fs.writeFileSync(path.join(out, 'model.mtl'), lines.length ? mtl.replace(/\s*$/, '\n') + lines.join('\n') + '\n' : mtl);
     const triangles = edited.reduce((sum, p) => sum + p.indices.length / 3, 0);
     fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({triangles, removed: result.removed, floating: result.floating,
-        flattened: result.flattened, moved: result.moved, filled: result.fills.length, added: result.added, cloned: result.cloned}));
+        flattened: result.flattened, moved: result.moved, filled: result.fills.length, added: result.added, cloned: result.cloned, copied: result.copied}));
 }
 
 main().catch(e => {
