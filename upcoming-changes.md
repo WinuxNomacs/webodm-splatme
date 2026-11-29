@@ -16,7 +16,10 @@ None open.
 
 **Up next**
 
-Nothing planned: the next feature phase is chosen with the user from Then and Later below.
+1. Clone Patch on the 3D model (E1, planned with the user 2026-11-29): a source selected on the model's surface
+   (rectangle, circle or polygon, with a depth), copies of its shape and texture placed over holes, each in Fill or
+   Replace mode. Ships with WebODM 4.1.0's phase (unreleased). See "30. Clone Patch on the 3D model (planned
+   2026-11-29)". The splats' Clone (E1 on the splats) follows as its own phase.
 
 Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix with Straighten's), AF
 (minimatch), and a test of Ignore Sky's mask mode. SplatMe supports WebODM 4.0.0 and later (the user, 2026-11-28):
@@ -5239,4 +5242,50 @@ the DSM message. A pick on a hole in the 3D model (the driveway's specks) adds n
 
 **Failure list**: none new: no unattended code changes. A WebODM older than 4.1.0 calls neither hook (PluginBase's
 defaults are not involved: an unknown method is never called), and the template filters `admin_only`.
+
+### 30. Clone Patch on the 3D model (planned 2026-11-29)
+
+**The request**: E1 of section 23 (clone patches that fill holes), planned with the user on 2026-11-29.
+
+**Decisions (the user, 2026-11-29):**
+- The 3D model first (Edit 3D Model); the splats' Clone (a source box, copies moved and turned, the spherical
+  harmonics rotated exactly about the vertical) is a later phase.
+- The source is picked with a new selection on the model's surface, as the user described it: a **rectangle** or
+  **circle** dragged out, or a **polygon** of clicked dots (a line from the last dot follows the pointer; a
+  double-click on a dot or a **Finish** button closes it). While a rectangle or circle is dragged, and as the polygon
+  grows, the area inside is highlighted through to the back. Once drawn, a small double-arrow control beside the
+  selection, and the mouse wheel, change its **depth**: the selection keeps its front at the surface (the first
+  surface under the shape) and reaches that far behind it.
+- The selection is built for Clone Patch's source now, written so that Remove, Keep Inside, Remove Object and Move
+  Inside can use it in a later phase.
+- Each copy is placed in one of two modes, switched while placing: **Fill** (the copy's geometry kept only over
+  holes; the existing surface under the rest of its footprint keeps its shape and takes the copy's texture, blended
+  at the edge; gaps left at a hole's rim closed by Fill Holes' fill, textured from the copy) or **Replace** (the
+  surface under the copy's footprint removed and the copy put in its place, shape and all: a bush or a chimney
+  copies whole).
+- List order: edits listed after a Clone Patch also act on its copies (a Remove trims a copy), as for every edit.
+
+**Design (to refine while building):**
+- The edit: `{"type": "clonepatch", "source": {shape: rectangle | circle | polygon, ring or centre and size on
+  the screen with its view (as a lasso keeps it), depth}, "copies": [{position, turn, raise, mode: fill | replace}]}`,
+  in the task's projection like the other model edits (`meshes.py` checks and shifts it). One edit per placing
+  session, each copy one Undo.
+- Shared code (`meshEdits.js`), run by the page and by the worker in Node, as the other model edits are: the
+  source's triangles (inside the shape's prism, between the first surface and the depth), each copy's transform
+  (to the surface under the pointer, turned about the vertical, raised), then Fill (clip to the holes under the
+  footprint, retexture the rest with a feather, close the rim with a fill) or Replace (remove the footprint's
+  surface within the copy's height, insert the copy).
+- The page (`viewer.js`, `Editor.jsx`): the selection's drawing and highlight (on the GPU, as the brush's pick is),
+  the depth control and wheel, then placing: the copy previewed under the pointer, a click drops it, the wheel turns
+  it 15 degrees a notch, keys raise and lower it, a Fill/Replace switch, Done or Esc ends.
+- Limits (measured while building): the source's triangles and texture size, copies per edit.
+- **Failure list** (the worker applies the edits unattended, in Update the Model): a source too large (refused when
+  saved, with its limit), a copy landing where there is no surface (placed at the pointer's height, not refused), a
+  texture region too large to read (the copy's texture at a lower resolution), an edit list a later version cannot
+  read (as for the other edits: the update fails and says why, the page keeps the edits).
+- Tests: Jest (the selection's prism and depth, the transform, Fill's clipping and Replace's removal on small
+  meshes, seen failing first where they fix something), Django (the edit checked, shifted, refused when too large),
+  a live editor-check on a hole of the check task in both modes, then Update the Model matching the preview.
+- Steps: a spike first (the selection's highlight through to the back with a depth, on the check task's 850,000
+  triangles, timed), then the edit and Replace (simpler), then Fill, then the docs.
 
