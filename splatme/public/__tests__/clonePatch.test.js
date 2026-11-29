@@ -158,6 +158,45 @@ describe("Clone Patch", () => {
         expect(result.clones[0].faces.length).toBeGreaterThan(0);
     });
 
+    test("in Fill, fills a hole with a surface under it: what lies deeper than the roof does not cover the hole", () => {
+        // A roof with a 1 m hole at (7, 7), a floor 0.8 m under all of it, and a source 1 m deep that takes the floor
+        const floor = [];
+        for (let i = 0; i < 10; i++) for (let j = 0; j < 10; j++) floor.push([i, j, -0.8]);
+        const surface = weld(grid(10, 0, (i, j) => i === 7 && j === 7, floor));
+        const source = sourceOver(10, 1, 1, 4, 4, 1);
+        const result = applyEdits(surface, [edit(10, source, [{at: [7.5, 7.5, 0], normal: [0, 0, 1], turn: 0, raise: 0, mode: "fill"}])], applyShape);
+        const copy = result.copies[0], p = copy.positions;
+        let overHole = 0;
+        for (let t = 0; t < copy.kept.length; t++){
+            const x = (p[9 * t] + p[9 * t + 3] + p[9 * t + 6]) / 3, y = (p[9 * t + 1] + p[9 * t + 4] + p[9 * t + 7]) / 3, z = (p[9 * t + 2] + p[9 * t + 5] + p[9 * t + 8]) / 3;
+            if (copy.kept[t] && x > 7 && x < 8 && y > 7 && y < 8 && Math.abs(z) < 0.01) overHole++;
+        }
+        expect(overHole).toBe(2);
+        expect(result.removed).toBe(0);
+    });
+
+    test("in Replace, removes only the surface the copy covers, leaving no gap round it", () => {
+        // A 2 m copy about (7.3, 7.3): from 6.3 to 8.3, across the grid's lines
+        const surface = weld(grid(10));
+        const result = applyEdits(surface, [edit(10, sourceOver(10, 1, 1, 3, 3), [{at: [7.3, 7.3, 0], normal: [0, 0, 1], turn: 0, raise: 0, mode: "replace"}])], applyShape);
+        expect(result.removed).toBeGreaterThan(0);
+        for (let f = 0; f < result.kept.length; f++){
+            if (result.kept[f]) continue;
+            for (let k = 0; k < 3; k++){
+                const v = 3 * surface.faces[3 * f + k], [x, y] = [surface.positions[v], surface.positions[v + 1]];
+                expect(x).toBeGreaterThanOrEqual(6.3 - 1e-6);
+                expect(x).toBeLessThanOrEqual(8.3 + 1e-6);
+                expect(y).toBeGreaterThanOrEqual(6.3 - 1e-6);
+                expect(y).toBeLessThanOrEqual(8.3 + 1e-6);
+            }
+        }
+        // The square wholly under it, 7 to 8, is replaced
+        for (let f = 0; f < result.kept.length; f++){
+            const [x, y] = centreOf(surface, f);
+            if (x > 7 && x < 8 && y > 7 && y < 8) expect(result.kept[f]).toBe(0);
+        }
+    });
+
     test("is written with the model: each piece's triangles, then its copies' with their own corners", () => {
         const pieces = grid(10);
         const surface = weld(pieces);
