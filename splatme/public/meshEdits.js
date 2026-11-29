@@ -1437,7 +1437,8 @@ export const PATCH_RESOLUTION = 256;  // cells across the longer side of the sou
 export const PATCH_FRONT = 0.05;  // metres behind the nearest surface that still count as its face (the plane fitted)
 export const MAX_PATCH_TRIANGLES = 200000;  // a source with more copies nothing
 export const MAX_COPIES = 50;  // copies an edit places
-export const PATCH_CELL = 0.05;  // metres: the cells a copy's footprint is found in, on its plane
+export const PATCH_CELL = 0.02;  // metres: the cells a copy's footprint is found in, on its plane, at the least
+const PATCH_CELLS = 200;  // a copy's cells from where it goes to its farthest corner, at the most (larger cells past it)
 export const PATCH_BAND = 0.3;  // metres off a copy's heights (along its normal) the surface under it is looked for
 export const PATCH_FEATHER = 0.05;  // metres: the blend of Fill's texture at its edge
 
@@ -1593,40 +1594,33 @@ export function copyMatrix(plane, copy){
     return [cx[0], cx[1], cx[2], 0, cy[0], cy[1], cy[2], 0, cz[0], cz[1], cz[2], 0, t[0], t[1], t[2], 1];
 }
 
-// A copy's footprint on its plane: the cells (PATCH_CELL) its triangles cover, seen along its normal, and its
-// heights along it. {cells: Set of "i,j", lo, hi, reach (metres from where it goes to its farthest corner)}
-function footprint(copyPositions, at, frame, normal){
-    const cells = new Set();
-    let lo = Infinity, hi = -Infinity, reach = 0;
-    const local = (i) => {
-        const d = [copyPositions[3 * i] - at[0], copyPositions[3 * i + 1] - at[1], copyPositions[3 * i + 2] - at[2]];
-        return [(d[0] * frame.u[0] + d[1] * frame.u[1] + d[2] * frame.u[2]) / PATCH_CELL, (d[0] * frame.v[0] + d[1] * frame.v[1] + d[2] * frame.v[2]) / PATCH_CELL,
-            d[0] * normal[0] + d[1] * normal[1] + d[2] * normal[2], Math.hypot(...d)];
+// The cells of a copy's plane (cell metres a side, about where it goes, along its frame's u and v): a cell is a
+// number; its place on the plane, in cells, from a point
+const cellOf = (i, j) => (i + 32768) * 65536 + (j + 32768);
+function planeCells(at, frame, normal, cell){
+    return (x, y, z) => {
+        const d = [x - at[0], y - at[1], z - at[2]];
+        return [(d[0] * frame.u[0] + d[1] * frame.u[1] + d[2] * frame.u[2]) / cell, (d[0] * frame.v[0] + d[1] * frame.v[1] + d[2] * frame.v[2]) / cell,
+            d[0] * normal[0] + d[1] * normal[1] + d[2] * normal[2]];
     };
-    for (let t = 0; t < copyPositions.length / 9; t++){
-        const q = [local(3 * t), local(3 * t + 1), local(3 * t + 2)];
-        for (const p of q){
-            lo = Math.min(lo, p[2]);
-            hi = Math.max(hi, p[2]);
-            reach = Math.max(reach, p[3]);
-            cells.add(Math.floor(p[0]) + "," + Math.floor(p[1]));
-        }
-        triangleCells(q, key => cells.add(key));
-    }
-    return {cells, lo, hi, reach};
 }
-// The cells a triangle covers on a plane (its corners in cells: [[i, j], ...]): its corners', its middle's, and those
-// it crosses when wider than a cell, each given to add as "i,j"
-function triangleCells(q, add){
-    add(Math.floor((q[0][0] + q[1][0] + q[2][0]) / 3) + "," + Math.floor((q[0][1] + q[1][1] + q[2][1]) / 3));
-    for (const p of q) add(Math.floor(p[0]) + "," + Math.floor(p[1]));
+// The cells whose middles a triangle covers (its corners in cells: [[i, j], ...]): with a surface's other triangles,
+// exactly the cells it covers, holes left open
+function insideCells(q, add){
     const i0 = Math.floor(Math.min(q[0][0], q[1][0], q[2][0])), i1 = Math.floor(Math.max(q[0][0], q[1][0], q[2][0]));
     const j0 = Math.floor(Math.min(q[0][1], q[1][1], q[2][1])), j1 = Math.floor(Math.max(q[0][1], q[1][1], q[2][1]));
-    if (i1 - i0 > 1 || j1 - j0 > 1){
-        rasterise([q[0][0] - i0, q[0][1] - j0], [q[1][0] - i0, q[1][1] - j0], [q[2][0] - i0, q[2][1] - j0], i1 - i0 + 1, j1 - j0 + 1,
-            (x, y) => add((x + i0) + "," + (y + j0)));
-    }
+    rasterise([q[0][0] - i0, q[0][1] - j0], [q[1][0] - i0, q[1][1] - j0], [q[2][0] - i0, q[2][1] - j0], i1 - i0 + 1, j1 - j0 + 1,
+        (x, y) => add(cellOf(x + i0, y + j0)));
 }
+// The cells a triangle touches: those inside it, its corners' and its middle's
+function touchedCells(q, add){
+    insideCells(q, add);
+    add(cellOf(Math.floor((q[0][0] + q[1][0] + q[2][0]) / 3), Math.floor((q[0][1] + q[1][1] + q[2][1]) / 3)));
+    for (const p of q) add(cellOf(Math.floor(p[0]), Math.floor(p[1])));
+}
+// A corner's cell, the corner taken a hair toward its triangle's middle (m), so a corner on a cell's edge counts
+// in the cell its triangle is in
+const cornerCell = (p, m) => cellOf(Math.floor(p[0] + (m[0] - p[0]) * 1e-6), Math.floor(p[1] + (m[1] - p[1]) * 1e-6));
 
 // A Clone Patch edit on the state: its source's triangles found (as the surface is at this point of the list),
 // then each copy placed, filling or replacing as its mode says
@@ -1637,67 +1631,85 @@ function clonePatch(surface, state, edit){
     const plane = patchPlane(surface, positions, selection, edit.source);
     if (!plane) return;
     const { faces } = surface;
-    const at = state.at = state.at || centres(faces, positions);
+    const count = selection.faces.length;
     for (const copy of edit.copies.slice(0, MAX_COPIES)){
         const move = copyTransform(plane, copy);
-        const copyPositions = new Float64Array(selection.faces.length * 9);
+        const copyPositions = new Float64Array(count * 9);
+        let reach = 0;
         selection.faces.forEach((f, t) => {
             for (let k = 0; k < 3; k++){
-                const v = 3 * faces[3 * f + k];
-                copyPositions.set(move(positions[v], positions[v + 1], positions[v + 2]), 9 * t + 3 * k);
+                const v = 3 * faces[3 * f + k], q = move(positions[v], positions[v + 1], positions[v + 2]);
+                copyPositions.set(q, 9 * t + 3 * k);
+                reach = Math.max(reach, Math.hypot(q[0] - copy.at[0], q[1] - copy.at[1], q[2] - copy.at[2]));
             }
         });
         const normal = unit(copy.normal), frame = planeFrame(normal);
-        const print = footprint(copyPositions, copy.at, frame, normal);
-        // The surface under the copy: kept triangles whose centres are in its cells, within PATCH_BAND of its heights
-        // (under); and the cells any kept triangle within that band covers (covered: where there is no hole)
-        const under = [], covered = new Set();
-        const local = v => {
-            const d = [positions[v] - copy.at[0], positions[v + 1] - copy.at[1], positions[v + 2] - copy.at[2]];
-            return [(d[0] * frame.u[0] + d[1] * frame.u[1] + d[2] * frame.u[2]) / PATCH_CELL, (d[0] * frame.v[0] + d[1] * frame.v[1] + d[2] * frame.v[2]) / PATCH_CELL];
-        };
-        const visit = f => {
-            if (!kept[f]) return;
-            const d = [at.xs[f] - copy.at[0], at.ys[f] - copy.at[1], at.zs[f] - copy.at[2]];
-            const h = d[0] * normal[0] + d[1] * normal[1] + d[2] * normal[2];
-            if (h < print.lo - PATCH_BAND || h > print.hi + PATCH_BAND) return;
-            if (copy.mode !== "replace") triangleCells([0, 1, 2].map(k => local(3 * faces[3 * f + k])), key => covered.add(key));
-            const key = Math.floor((d[0] * frame.u[0] + d[1] * frame.u[1] + d[2] * frame.u[2]) / PATCH_CELL) + "," +
-                Math.floor((d[0] * frame.v[0] + d[1] * frame.v[1] + d[2] * frame.v[2]) / PATCH_CELL);
-            if (print.cells.has(key)) under.push(f);
-        };
-        const seen = new Uint8Array(state.n);
-        nearSegment(gridOf(surface, state), copy.at, copy.at, print.reach + PATCH_BAND + state.shift, f => {
-            if (!seen[f]){
-                seen[f] = 1;
-                visit(f);
+        const local = planeCells(copy.at, frame, normal, Math.max(PATCH_CELL, reach / PATCH_CELLS));
+        // The copy seen along its normal: the cells it covers, its triangles' corners in cells, its heights
+        const covers = new Set(), copyCorners = [];
+        let lo = Infinity, hi = -Infinity;
+        for (let t = 0; t < count; t++){
+            const q = [0, 1, 2].map(k => local(copyPositions[9 * t + 3 * k], copyPositions[9 * t + 3 * k + 1], copyPositions[9 * t + 3 * k + 2]));
+            for (const c of q){
+                lo = Math.min(lo, c[2]);
+                hi = Math.max(hi, c[2]);
             }
+            copyCorners.push(q);
+            insideCells(q, cell => covers.add(cell));
+        }
+        // The surface it goes on: for Replace, all within its heights (an object takes the place of what is there
+        // to its full height); for Fill, only the surface where it goes (what lies deeper, seen through a hole,
+        // neither covers the hole nor takes the copy's texture)
+        const raise = copy.raise || 0;
+        const [bandLo, bandHi] = copy.mode === "replace" ? [lo - PATCH_BAND, hi + PATCH_BAND] :
+            [Math.min(0, raise) - PATCH_BAND, Math.max(0, raise) + PATCH_BAND];
+        const near = [], seen = new Uint8Array(state.n);
+        nearSegment(gridOf(surface, state), copy.at, copy.at, reach + PATCH_BAND + state.shift, f => {
+            if (seen[f] || !kept[f]) return;
+            seen[f] = 1;
+            const q = [0, 1, 2].map(k => {
+                const v = 3 * faces[3 * f + k];
+                return local(positions[v], positions[v + 1], positions[v + 2]);
+            });
+            const h = (q[0][2] + q[1][2] + q[2][2]) / 3;
+            if (h >= bandLo && h <= bandHi) near.push([f, q]);
         });
-        const keepCopy = new Uint8Array(selection.faces.length).fill(1);
+        const keepCopy = new Uint8Array(count).fill(1);
+        const retexture = [];
         if (copy.mode === "replace"){
-            for (const f of under) kept[f] = 0;
+            // The surface wholly under the copy removed; what it only partly covers kept, with the copy's texture
+            // where the copy overlaps it, so no gap opens round the copy
+            for (const [f, q] of near){
+                const m = [(q[0][0] + q[1][0] + q[2][0]) / 3, (q[0][1] + q[1][1] + q[2][1]) / 3];
+                const middle = covers.has(cellOf(Math.floor(m[0]), Math.floor(m[1])));
+                const whole = middle && q.every(c => covers.has(cornerCell(c, m)));
+                if (whole) kept[f] = 0;
+                else if (middle || q.some(c => covers.has(cornerCell(c, m)))) retexture.push(f);
+            }
         } else {
-            // Fill: the copy's triangles only where no surface is under it (and a cell round those, so it overlaps
-            // the hole's rim rather than leaving a crack), the surface under the rest retextured from the source
-            const open = cell => !covered.has(cell);
-            for (let t = 0; t < selection.faces.length; t++){
-                const c = [0, 1].map(axis => {
-                    let s = 0;
-                    for (let k = 0; k < 3; k++){
-                        const d = [0, 1, 2].map(i => copyPositions[9 * t + 3 * k + i] - copy.at[i]);
-                        s += d[0] * frame[axis ? "v" : "u"][0] + d[1] * frame[axis ? "v" : "u"][1] + d[2] * frame[axis ? "v" : "u"][2];
-                    }
-                    return Math.floor(s / 3 / PATCH_CELL);
-                });
-                let nearHole = false;
-                for (let di = -1; di <= 1 && !nearHole; di++) for (let dj = -1; dj <= 1 && !nearHole; dj++) if (open((c[0] + di) + "," + (c[1] + dj))) nearHole = true;
-                if (!nearHole) keepCopy[t] = 0;
+            // Fill: the copy's triangles only where it is over a hole (and a cell round it, so it overlaps the hole's
+            // rim rather than leaving a crack), the surface under the rest retextured from the source
+            const surfaceCells = new Set();
+            for (const [, q] of near) insideCells(q, cell => surfaceCells.add(cell));
+            const nearHole = new Set();
+            for (const cell of covers){
+                if (surfaceCells.has(cell)) continue;
+                for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) nearHole.add(cell + di * 65536 + dj);
             }
-            if (under.length){
-                const patch = Math.min(20, Math.max(0.1, 2 * print.reach + 0.1));
-                state.clones.push([{op: "clone", source: plane.point, sourceNormal: plane.normal, patch, feather: PATCH_FEATHER,
-                    spin: copy.turn || 0, anchor: copy.at, normal}, Int32Array.from(under)]);
+            for (let t = 0; t < count; t++){
+                let over = false;
+                touchedCells(copyCorners[t], cell => { over = over || nearHole.has(cell); });
+                if (!over) keepCopy[t] = 0;
             }
+            for (const [f, q] of near){
+                const m = [(q[0][0] + q[1][0] + q[2][0]) / 3, (q[0][1] + q[1][1] + q[2][1]) / 3];
+                if (covers.has(cellOf(Math.floor(m[0]), Math.floor(m[1])))) retexture.push(f);
+            }
+        }
+        if (retexture.length){
+            const patch = Math.min(20, Math.max(0.1, 2 * reach + 0.1));
+            state.clones.push([{op: "clone", source: plane.point, sourceNormal: plane.normal, patch, feather: PATCH_FEATHER,
+                spin: copy.turn || 0, anchor: copy.at, normal}, Int32Array.from(retexture)]);
         }
         state.copies.push({faces: selection.faces, positions: copyPositions, kept: keepCopy});
     }

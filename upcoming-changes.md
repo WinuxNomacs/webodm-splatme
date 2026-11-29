@@ -5268,6 +5268,14 @@ click over a small hole placed nothing (placing now takes the surface nearest th
 first attempt timed out loading pages: a LichtFeld training held the GPU, and the headless browser's GPU process
 stalled until it ended.
 
+
+**Fixed after the user's use (2026-11-29)**: Fill placed nothing over a roof's holes with a 1 m depth, and Replace
+left gaps round its copy. Fill counted every surface within the copy's whole depth as covering a hole (a surface
+seen through it, under the roof, did); it now counts only the surface where the copy lies, at cells whose middles a
+triangle covers (2 cm, larger for a copy over 4 m across), and keeps the copy's triangles that touch a hole.
+Replace removed whole triangles by their centres; it now removes only what the copy wholly covers and gives the
+triangles it partly covers the copy's texture. Two Jest tests, seen failing first; live on the check task's roof,
+the update matching the preview.
 (Planned 2026-11-29:)
 
 **The request**: E1 of section 23 (clone patches that fill holes), planned with the user on 2026-11-29.
