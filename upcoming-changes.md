@@ -16,22 +16,7 @@ None open.
 
 **Up next**
 
-1. WebODM 4.1.0 and its Administration hooks (asked and planned 2026-11-28): the dev stack moved to 4.1.0, SplatMe's
-   admin page registered through `admin_menu()` and `settings_button_url()`, and a Node Settings item in SplatMe's
-   own menu instead of main.js's insertion. It ships with the next feature phase, not on its own (the user,
-   2026-11-28). See "29. WebODM 4.1.0 and its Administration hooks (planned 2026-11-28)".
-2. Bug (the user, 2026-11-29): on Administration → SplatMe the side menu's Administration collapses; it should stay
-   expanded. Cause, found 2026-11-29: WebODM's page script (`app/templates/app/base.html`) marks the link to the
-   current page and expands its section once the page is ready, before 0.5.0's main.js inserts the Administration
-   item, so no link matches. Phase 1 has WebODM draw the item (`admin_menu()`, 4.1.0) and Node Settings
-   (`main_menu()`, every 4.x), which the script then finds: headless on the dev server with phase 1's code, the page
-   shows Administration expanded with SplatMe active, and SplatMe's menu expanded with Node Settings active. Left:
-   the user confirms in their browser after a reload; a Django test that the page's menu has both links (the script
-   is WebODM's); on WebODM 4.0.x only SplatMe's menu expands, as it has no Administration item. If it still
-   collapses there, find what differs from the headless check. Done 2026-11-29: the user confirmed it expanded in their browser; the test is in
-   `test_the_admin_page_is_node_settings_in_the_menu_an_administration_item_and_the_plugins_cog` (branch
-   `webodm-4.1`).
-3. Then the next feature phase, chosen with the user from Then and Later below.
+Nothing planned: the next feature phase is chosen with the user from Then and Later below.
 
 Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix with Straighten's), AF
 (minimatch), and a test of Ignore Sky's mask mode. SplatMe supports WebODM 4.0.0 and later (the user, 2026-11-28): with
@@ -96,6 +81,11 @@ phase 1, `webodmMinVersion` goes back to 4.0.0 and the docs' "4.0.1 or later" wi
 
 **Done**
 
+- WebODM 4.1.0 and its Administration hooks (built 2026-11-29, branch `webodm-4.1`, merged): the page registered
+  through `admin_menu()` and `settings_button_url()`, SplatMe → Node Settings (main.js hides it from non-staff),
+  `webodmMinVersion` 4.0.0, the dev stack on 4.1.0. Unreleased: ships with the next feature phase. With it, the
+  user's bug of Administration collapsing on SplatMe's page (fixed by the registered items, confirmed by the user).
+  See "29. WebODM 4.1.0 and its Administration hooks".
 - Release 0.5.0 (released 2026-11-27): LichtFeld Studio, several splat nodes, Measure; node 0.3.0; WebODM 4.0.1
   or later. Tag `v0.5.0` on 3f1e094, Release run 46099629137 succeeded (the zip, `splatnode.sh`, both node images,
   public on ghcr.io, and the docs). The published zip's SHA-256 is `d79e55a5...`. The directory entry is branch
