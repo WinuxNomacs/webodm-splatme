@@ -5217,6 +5217,21 @@ page is registered instead of inserted by main.js.
    Plugins cog; View in 3D on splats in the new viewer; Edit Splats' Measure, Volume included; no console errors.
    Then the editor-check scenario of Measure once more.
 
+**Found while building** (2026-11-29): WebODM's side menu applies `admin_only` to a plugin's top-level menu only,
+never to the items of its submenu (4.0.0, 4.0.1 and 4.1.0 alike), so Node Settings would show to everyone. The user
+chose to have main.js take it out of the page for anyone without Administration (its Plugins link), which WebODM
+draws only for staff. Node Settings' icon is `fa-server` (beside Tasks' and Settings' own), the Administration
+item keeps `fa-splat`.
+
+**Progress** (2026-11-29, branch `webodm-4.1`, 3abe79c): built and tested (Django 222, Jest 251 with main.js's new
+test, which fails on the old main.js; the node's tests, Ruff, ESLint, the docs build). Live on the dev server
+(4.1.0's code from the checkout; WebODM's own page bundle still from an earlier master): a superuser's menu has
+SplatMe → Node Settings and Administration → SplatMe, the Plugins cog opens the page; a plain user's menu has
+neither and the page refuses them; no console error but livereload's. Left: the stack restarted on the 4.1.0 image
+(it was moved to WebODM's master by someone on 2026-11-28 and runs the 4.0.1 image; a training ran on the LichtFeld
+node, so the restart waits for it), then View in 3D on splats in the new viewer and Edit Splats' Measure (Volume
+included), then the merge.
+
 **Failure list**: none new: no unattended code changes. A WebODM older than 4.1.0 calls neither hook (PluginBase's
 defaults are not involved: an unknown method is never called), and the template filters `admin_only`.
 
