@@ -5238,10 +5238,14 @@ item keeps `fa-splat`.
 test, which fails on the old main.js; the node's tests, Ruff, ESLint, the docs build). Live on the dev server
 (4.1.0's code from the checkout; WebODM's own page bundle still from an earlier master): a superuser's menu has
 SplatMe → Node Settings and Administration → SplatMe, the Plugins cog opens the page; a plain user's menu has
-neither and the page refuses them; no console error but livereload's. Left: the stack restarted on the 4.1.0 image
-(it was moved to WebODM's master by someone on 2026-11-28 and runs the 4.0.1 image; a training ran on the LichtFeld
-node, so the restart waits for it), then View in 3D on splats in the new viewer and Edit Splats' Measure (Volume
-included), then the merge.
+neither and the page refuses them; no console error but livereload's. The dev stack restarted on the 4.1.0 image
+(2026-11-29, once the user cancelled the training on the LichtFeld node; the checkout had been moved to WebODM's
+master by someone on 2026-11-28, now pinned at `v4.1.0`, the same commit), WebODM's 4.1.0 bundles built. Live on
+it: the check task's splats in WebODM's new 3D viewer from `?t=splats` (model.rad loaded, no console error); Edit
+Splats' Measure on a copy of the check task (editor-check): Distance 6.859 m from two snapped picks, a Volume through
+4.1.0's `calc_volume` (0.0659 m³ over 9.16 m², answered in 4 s), and corners near the model's edge answered with
+the DSM message. A pick on a hole in the 3D model (the driveway's specks) adds no point, as designed. Merged
+2026-11-29.
 
 **Failure list**: none new: no unattended code changes. A WebODM older than 4.1.0 calls neither hook (PluginBase's
 defaults are not involved: an unknown method is never called), and the template filters `admin_only`.

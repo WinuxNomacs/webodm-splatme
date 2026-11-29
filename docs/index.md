@@ -13,7 +13,7 @@ floating pieces and objects, fills holes, and straightens, smooths and moves sur
 
 ![A thermal task's trained splats in WebODM's 3D view](assets/screenshots/model.png)
 
-**Status: experimental.** It has been used on WebODM 4.0.0 and 4.0.1 in Docker with an 8 GB NVIDIA GPU. See the
+**Status: experimental.** It has been used on WebODM 4.0.0, 4.0.1 and 4.1.0 in Docker with an 8 GB NVIDIA GPU. See the
 [releases](https://github.com/WinuxNomacs/webodm-splatme/releases) and the [changelog](changelog.md). Problems
 and ideas go in the repository's [issues](https://github.com/WinuxNomacs/webodm-splatme/issues).
 
