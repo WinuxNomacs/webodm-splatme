@@ -65,6 +65,14 @@ test("a new box sits over the middle of the framing, a third of its width, talle
     expect(box).toEqual({type: "box", keep: false, center: [1.23, 2, 3], size: [3, 2, 3], turn: 0});
 });
 
+test("a new box from the view sits over the middle of the view, a third of the view's height, as tall as a whole-model box", () => {
+    const frame = {center: [1, 2, 3], size: [90, 60, 2]};
+    expect(newBox(frame, {point: [40.123, -7, 0.5], span: 12})).toEqual({type: "box", keep: false, center: [40.12, -7, 3], size: [4, 4, 3], turn: 0});
+    // Never smaller than 10 cm nor wider than the model
+    expect(newBox(frame, {point: [0, 0, 0], span: 0.01}).size.slice(0, 2)).toEqual([0.1, 0.1]);
+    expect(newBox(frame, {point: [0, 0, 0], span: 900}).size.slice(0, 2)).toEqual([90, 90]);
+});
+
 test("a ring is kept without its closing corner and repeated corners", () => {
     expect(cleanRing([[0, 0], [1, 0], [1, 0], [1, 1], [0, 0]])).toEqual([[0, 0], [1, 0], [1, 1]]);
 });

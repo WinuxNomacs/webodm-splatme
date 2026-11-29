@@ -28,8 +28,9 @@ restore brings back only what the edits above it removed.
 The view hides what the edits remove as you change them, by the same rule **Update the Model** uses, and what lies outside
 the task's boundary when the model was trained with **Crop to Boundary**.
 
-- **Add Box** (X): a box over the middle of the model, a third of its width, that **Removes Inside**. Its handles **Move** it, **Size** it and **Turn** it about the
-  vertical. The fields under the list set its centre, size and turn exactly, in metres and degrees.
+- **Add Box** (X): a box over what is in the middle of the view, a third of the view's height across, from below the
+  model to above it, that **Removes Inside**; the picked box is shaded in its colour. Its handles **Move** it,
+  **Size** it and **Turn** it about the vertical. The fields under the list set its centre, size and turn exactly, in metres and degrees.
 - **Draw Polygon** (P): the view turns to look straight down. Click the corners, then click the first corner, or
   double-click, or press **Finish** (Enter) to close it. Escape or **Cancel** stops. A polygon cuts at every
   height.

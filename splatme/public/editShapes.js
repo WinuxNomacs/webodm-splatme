@@ -219,12 +219,19 @@ export function framing(xs, ys, zs){
     return {min, max, center: min.map((v, i) => (v + max[i]) / 2), size: min.map((v, i) => Math.max(max[i] - v, 0.01))};
 }
 
-// A new box: over the middle of what the view frames, a third of its width, removing what is inside (a box that
-// kept its inside would hide nearly the whole model at once)
-export function newBox(frame){
+// A new box, removing what is inside (a box that kept its inside would hide nearly the whole model at once). With
+// view ({point, span}: what is in the middle of the view, and the view's height there, in metres), over that point,
+// a third of the view's height a side (from 10 cm to the model's width); without, over the middle of the model, a
+// third of its width. Either way from below the model to above it
+export function newBox(frame, view){
+    const height = frame.size[2] * 1.5;
+    if (view){
+        const side = Math.min(Math.max(view.span / 3, 0.1), Math.max(frame.size[0], frame.size[1]));
+        return {type: "box", keep: false, center: [view.point[0], view.point[1], frame.center[2]].map(round), turn: 0, size: [side, side, height].map(round)};
+    }
     return {
         type: "box", keep: false, center: frame.center.map(round), turn: 0,
-        size: [frame.size[0] / 3, frame.size[1] / 3, frame.size[2] * 1.5].map(round)
+        size: [frame.size[0] / 3, frame.size[1] / 3, height].map(round)
     };
 }
 
