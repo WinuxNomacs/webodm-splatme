@@ -9,7 +9,7 @@ import { SparkRenderer, SplatMesh, utils } from "@sparkjsdev/spark";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { keepMask, boundaryMask, framing, round, strokeRing, brushStroke, colourEdit, colourMatrix, plyPositions, BRUSH_SIZES } from "../editShapes.js";
-import { cloneSource } from "../meshEdits.js";
+import { cloneSource, copyMatrix, MAX_COPIES } from "../meshEdits.js";
 import { SNAP_PIXELS, pixelWidth } from "../measure.js";
 
 
@@ -33,6 +33,13 @@ const PAINT_JUMP_LEAST = 0.5;  // metres: but a jump this short never does
 const PAINT_PATH_PIXELS = 4;  // pixels between the looks at the surface along a pointer move that went far along it
 const PAINT_PATH_STEPS = 32;  // such looks in one move, at most
 const round4 = x => Math.round(x * 10000) / 10000;  // to a tenth of a millimetre
+const PATCH_DEPTH = 0.3;  // metres: Clone Patch's depth at first
+const PATCH_DEPTHS = [0.01, 50];  // metres: its least and most (meshes.py's MAX_DEPTH)
+const PATCH_STEP = 1.25;  // the wheel's and the arrow keys' change of the depth
+const PATCH_DRAG = 1.02;  // the depth's change for each pixel its control is dragged
+const PATCH_TURN = 15;  // degrees a copy turns for each notch of the wheel
+const PATCH_RAISE = 0.05;  // metres a copy goes up or down for each press of Up or Down
+const PATCH_REACH = 41;  // pixels: a copy placed over a hole goes on the surface nearest the pointer within this square
 const PICK_LAYER = 1;  // the layer of the model's meshes (its pieces, fills and clones): what picking draws
 const PICK_SIZE = 7;  // pixels: the square about the pointer picking draws  // a stroke's points, at most (meshes.py's MAX_BRUSH_POINTS over all strokes)
 
@@ -134,6 +141,407 @@ export function createViewer(container, handlers){
     overlay.style.cssText = "position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; display: none;";
     container.appendChild(overlay);
 
+    // Clone Patch on the textured model: its source drawn on the screen (a rectangle or circle dragged, a polygon
+    // clicked), the view holding still; its depth set (the double arrows beside it, or the wheel), the triangles it
+    // takes lit; then copies placed: the source's triangles follow the pointer on the surface, a click drops one, the
+    // wheel turns it, the Up and Down keys raise and lower it. {phase: "draw" | "depth" | "place", shape, down, start,
+    // end, corners (the polygon's, in pixels), at (the pointer, pixels), source, depth, seq, answer (the worker's:
+    // plane, count), highlight, preview (groups), copies, turn, raise, mode, hit, before (the edits before its own)}
+    let patch = null;
+    const depthControl = document.createElement("div");
+    depthControl.className = "btn btn-sm btn-default splatme-editor-depth";  // a button's look, the theme's colours
+    depthControl.setAttribute("role", "slider");
+    depthControl.setAttribute("tabindex", "0");
+    depthControl.style.cssText = "position: absolute; display: none; cursor: ns-resize; touch-action: none;";
+    depthControl.innerHTML = '<i class="fa fa-arrows-alt-v fa-fw"></i> <span></span>';
+    container.appendChild(depthControl);
+    function startPatch(options){
+        cancelMeasure();
+        endPaint();
+        cancelLine();
+        endBrush();
+        cancelPolygon();
+        cancelLasso();
+        endPatch(false);
+        transform.detach();
+        if (!model) return;
+        patch = {phase: "draw", shape: options.shape || "rectangle", down: false, start: null, end: null, corners: [], at: null,
+            source: null, depth: options.depth === undefined ? PATCH_DEPTH : options.depth, seq: 0, answer: null, highlight: null, preview: null,
+            copies: [], turn: 0, raise: 0, mode: options.mode || "fill", hit: null, before: edits.slice()};
+        if (options.edit){
+            // Placing more copies of an edit's source: the edits before it are what it was drawn on
+            patch.before = edits.slice(0, options.index);
+            patch.source = options.edit.source;
+            patch.depth = options.edit.source.depth;
+            patch.shape = options.edit.source.shape;
+            patch.copies = options.edit.copies.slice();
+            askPatch();
+            setPatchPhase("place");
+            return;
+        }
+        setPatchPhase("draw");
+    }
+    function setPatchPhase(phase){
+        patch.phase = phase;
+        const drawing = phase !== "place";
+        controls.enabled = !drawing;
+        overlay.style.display = drawing ? "block" : "none";
+        canvas.style.cursor = phase === "draw" ? "crosshair" : "";
+        if (patch.highlight) patch.highlight.visible = phase !== "place";
+        if (patch.preview) patch.preview.visible = false;
+        drawPatch();
+        if (handlers.onPatchPhase) handlers.onPatchPhase(phase);
+    }
+    function setPatchShape(shape){
+        if (!patch || patch.phase === "place") return;
+        patch.shape = shape;
+        patch.corners = [];
+        patch.start = patch.end = patch.source = null;
+        clearPatchObjects();
+        setPatchPhase("draw");
+    }
+    function setPatchDepth(depth){
+        if (!patch) return;
+        patch.depth = Math.min(PATCH_DEPTHS[1], Math.max(PATCH_DEPTHS[0], depth));
+        if (patch.source){
+            patch.source = {...patch.source, depth: round4(patch.depth)};
+            askPatch();
+        }
+        drawPatch();
+        if (handlers.onPatchDepth) handlers.onPatchDepth(patch.depth);
+    }
+    function setPatchMode(mode){
+        if (!patch) return;
+        patch.mode = mode;
+        movePatchPreview();
+    }
+    // From the depth to placing copies: only once the source takes something
+    function placePatch(){
+        if (!patch || !patch.source || !patch.answer || !patch.answer.count || patch.answer.tooMany) return;
+        setPatchPhase("place");
+    }
+    function endPatch(tell = true){
+        if (!patch) return;
+        clearPatchObjects();
+        patch = null;
+        controls.enabled = true;
+        overlay.style.display = "none";
+        depthControl.style.display = "none";
+        canvas.style.cursor = "";
+        if (tell && handlers.onPatchEnd) handlers.onPatchEnd();
+    }
+    function clearPatchObjects(){
+        for (const name of ["highlight", "preview"]){
+            const group = patch[name];
+            if (!group) continue;
+            scene.remove(group);
+            group.traverse(o => {
+                if (o.geometry) o.geometry.dispose();
+                if (o.material && o.userData.own) o.material.dispose();
+            });
+            patch[name] = null;
+        }
+        patch.answer = null;
+    }
+    // The pixels of the view as the screen's -1 to 1
+    function toScreen([px, py]){
+        const rect = canvas.getBoundingClientRect();
+        return [round4(px / rect.width * 2 - 1), round4(1 - py / rect.height * 2)];
+    }
+    // The source as drawn so far, with the camera now: a rectangle from start to end, a circle about start through
+    // end, or the polygon's corners (and the pointer, while it is drawn); null while too small to take anything
+    function patchSource(withPointer){
+        const rect = canvas.getBoundingClientRect();
+        camera.updateMatrixWorld();
+        const view = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).toArray();
+        const shot = {position: camera.position.toArray().map(round), target: controls.target.toArray().map(round)};
+        const common = {aspect: round4(rect.width / rect.height), view, camera: shot, depth: round4(patch.depth)};
+        if (patch.shape === "polygon"){
+            const corners = withPointer && patch.at ? [...patch.corners, patch.at] : patch.corners;
+            if (corners.length < 3) return null;
+            return {shape: "polygon", ring: corners.map(toScreen), ...common};
+        }
+        if (!patch.start || !patch.end) return null;
+        const [x0, y0] = patch.start, [x1, y1] = patch.end;
+        if (patch.shape === "circle"){
+            const radius = Math.hypot(x1 - x0, y1 - y0);
+            if (radius < CLICK_PIXELS) return null;
+            return {shape: "circle", centre: toScreen(patch.start), radius: round4(radius / (rect.height / 2)), ...common};
+        }
+        if (Math.abs(x1 - x0) < CLICK_PIXELS || Math.abs(y1 - y0) < CLICK_PIXELS) return null;
+        return {shape: "rectangle", ring: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(toScreen), ...common};
+    }
+    // The worker asked for the source's triangles (the latest ask replaces one still waiting there)
+    function askPatch(){
+        if (!patch || !patch.source || !model.worker) return;
+        patch.seq++;
+        model.worker.postMessage({type: "patch", seq: patch.seq, edits: patch.before, source: patch.source});
+    }
+    function showPatch(answer){
+        if (!patch || answer.seq !== patch.seq) return;
+        clearPatchObjects();
+        patch.answer = answer;
+        if (answer.count && !answer.tooMany && answer.pieces){
+            const lit = new THREE.MeshBasicMaterial({color: colors.keep, transparent: true, opacity: 0.45, side: THREE.DoubleSide,
+                polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false});
+            patch.highlight = new THREE.Group();
+            patch.preview = new THREE.Group();
+            patch.preview.matrixAutoUpdate = false;
+            for (const piece of answer.pieces){
+                const geometry = new THREE.BufferGeometry();
+                geometry.setAttribute("position", new THREE.BufferAttribute(piece.positions, 3));
+                if (piece.uvs) geometry.setAttribute("uv", new THREE.BufferAttribute(piece.uvs, 2));
+                geometry.setIndex(new THREE.BufferAttribute(piece.indices, 1));
+                const highlight = new THREE.Mesh(geometry, lit);
+                highlight.userData.own = true;
+                highlight.renderOrder = 9;
+                patch.highlight.add(highlight);
+                const source = model.meshes[piece.piece];
+                patch.preview.add(new THREE.Mesh(geometry, source ? source.material : lit));
+            }
+            patch.highlight.visible = patch.phase !== "place";
+            patch.preview.visible = false;
+            scene.add(patch.highlight, patch.preview);
+            movePatchPreview();
+        }
+        if (handlers.onPatchSource) handlers.onPatchSource({count: answer.count || 0, tooMany: answer.tooMany || 0, error: answer.error || null});
+    }
+    // The copy under the pointer: the preview moved where it would go
+    function patchCopy(){
+        if (!patch.hit) return null;
+        return {at: patch.hit.point.toArray().map(round4), normal: patch.hit.normal.toArray().map(round4), turn: patch.turn, raise: round4(patch.raise), mode: patch.mode};
+    }
+    function movePatchPreview(){
+        if (!patch || !patch.preview) return;
+        const copy = patch.phase === "place" ? patchCopy() : null;
+        if (!copy || !patch.answer || !patch.answer.plane){
+            patch.preview.visible = false;
+            return;
+        }
+        patch.preview.matrix.fromArray(copyMatrix(patch.answer.plane, copy));
+        patch.preview.matrixWorldNeedsUpdate = true;
+        patch.preview.visible = true;
+    }
+    function dropPatchCopy(){
+        // A copy needs only where it goes: placing more of an edit's copies may start before its source's answer
+        const copy = patchCopy();
+        if (!copy || (patch.answer && !patch.answer.count)) return;
+        if (patch.copies.length >= MAX_COPIES){
+            if (handlers.onPatchCopies) handlers.onPatchCopies(patch.source, patch.copies, true);
+            return;
+        }
+        patch.copies = [...patch.copies, copy];
+        if (handlers.onPatchCopies) handlers.onPatchCopies(patch.source, patch.copies, false);
+    }
+    // The source's outline and the polygon's line to the pointer, on the flat canvas; the depth's control beside it
+    function drawPatch(){
+        const rect = canvas.getBoundingClientRect();
+        overlay.width = rect.width;
+        overlay.height = rect.height;
+        const context = overlay.getContext("2d");
+        context.clearRect(0, 0, overlay.width, overlay.height);
+        depthControl.style.display = "none";
+        if (!patch || patch.phase === "place") return;
+        const color = "#" + colors.keep.getHexString();
+        context.strokeStyle = color;
+        context.fillStyle = color;
+        context.lineWidth = 2;
+        let box = null;
+        context.beginPath();
+        if (patch.shape === "polygon"){
+            const corners = patch.phase === "draw" && patch.at ? [...patch.corners, patch.at] : patch.corners;
+            corners.forEach(([x, y], i) => (i ? context.lineTo(x, y) : context.moveTo(x, y)));
+            if (patch.phase !== "draw") context.closePath();
+            for (const [x, y] of patch.corners) context.fillRect(x - 3, y - 3, 6, 6);
+            if (patch.corners.length) box = corners.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [Infinity, Infinity, -Infinity, -Infinity]);
+        } else if (patch.start && patch.end){
+            const [x0, y0] = patch.start, [x1, y1] = patch.end;
+            if (patch.shape === "circle"){
+                const r = Math.hypot(x1 - x0, y1 - y0);
+                context.arc(x0, y0, r, 0, Math.PI * 2);
+                box = [x0 - r, y0 - r, x0 + r, y0 + r];
+            } else {
+                context.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+                box = [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
+            }
+        }
+        context.stroke();
+        if (patch.shape !== "polygon" || patch.phase !== "draw"){
+            context.globalAlpha = 0.15;
+            context.fill();
+            context.globalAlpha = 1;
+        }
+        if (box && patch.source && patch.phase === "depth"){
+            depthControl.style.display = "block";
+            depthControl.style.left = Math.min(rect.width - 90, Math.max(0, box[2] + 8)) + "px";
+            depthControl.style.top = Math.min(rect.height - 30, Math.max(0, box[1])) + "px";
+            depthControl.querySelector("span").textContent = depthText(patch.depth);
+            depthControl.setAttribute("aria-valuenow", String(round4(patch.depth)));
+            depthControl.title = "Depth: drag up or down, or turn the wheel";
+        }
+    }
+    function depthText(depth){
+        return depth < 1 ? Math.round(depth * 100) + " cm" : (Math.round(depth * 100) / 100) + " m";
+    }
+    // The depth's control dragged up (deeper) or down
+    let depthDrag = null;
+    depthControl.addEventListener("pointerdown", event => {
+        if (!patch) return;
+        event.preventDefault();
+        event.stopPropagation();
+        depthDrag = {y: event.clientY, depth: patch.depth};
+        depthControl.setPointerCapture(event.pointerId);
+    });
+    depthControl.addEventListener("pointermove", event => {
+        if (!depthDrag || !patch) return;
+        setPatchDepth(Math.max(PATCH_DEPTHS[0], depthDrag.depth) * Math.pow(PATCH_DRAG, depthDrag.y - event.clientY));
+    });
+    depthControl.addEventListener("pointerup", () => { depthDrag = null; });
+    depthControl.addEventListener("pointercancel", () => { depthDrag = null; });
+    depthControl.addEventListener("keydown", event => {
+        if (!patch || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setPatchDepth(Math.max(PATCH_DEPTHS[0], patch.depth) * (event.key === "ArrowUp" ? PATCH_STEP : 1 / PATCH_STEP));
+    });
+    // The pointer on the view while Clone Patch is on: answers whether it took the event
+    function onPatchDown(event){
+        if (!patch || event.button !== 0) return false;
+        if (patch.phase === "draw" && patch.shape !== "polygon"){
+            patch.down = true;
+            patch.start = patch.end = strokePoint(event);
+            patch.source = null;
+            clearPatchObjects();
+            canvas.setPointerCapture(event.pointerId);
+            drawPatch();
+            return true;
+        }
+        pointer.x = event.clientX;
+        pointer.y = event.clientY;
+        pointer.down = true;
+        return true;
+    }
+    function onPatchMove(event){
+        if (!patch) return false;
+        if (patch.phase === "place"){
+            const hit = gpuHit(event, PATCH_REACH);
+            patch.hit = hit === undefined ? surfaceHitRay(event) : hit;
+            movePatchPreview();
+            return false;  // the view still turns
+        }
+        if (patch.phase !== "draw") return true;
+        patch.at = strokePoint(event);
+        if (patch.shape === "polygon"){
+            drawPatch();
+            return true;
+        }
+        if (!patch.down) return true;
+        patch.end = patch.at;
+        drawPatch();
+        // The triangles it takes lit as it grows: asked again each frame at most, the worker answering the latest
+        if (!patch.asking){
+            patch.asking = true;
+            requestAnimationFrame(() => {
+                if (!patch) return;
+                patch.asking = false;
+                const source = patchSource(false);
+                if (source){
+                    patch.source = source;
+                    askPatch();
+                }
+            });
+        }
+        return true;
+    }
+    function onPatchUp(event){
+        if (!patch) return false;
+        if (patch.phase === "draw" && patch.shape !== "polygon"){
+            if (!patch.down) return true;
+            patch.down = false;
+            patch.end = strokePoint(event);
+            patch.source = patchSource(false);
+            if (!patch.source){
+                patch.start = patch.end = null;
+                drawPatch();
+                return true;
+            }
+            askPatch();
+            setPatchPhase("depth");
+            return true;
+        }
+        const click = pointer.down && Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) <= CLICK_PIXELS;
+        pointer.down = false;
+        if (!click || event.button !== 0) return true;
+        if (patch.phase === "draw"){
+            // A polygon's corner (a double click's second click, a pixel or two from the last, adds none)
+            const at = strokePoint(event), last = patch.corners[patch.corners.length - 1];
+            if (last && Math.hypot(at[0] - last[0], at[1] - last[1]) <= CLICK_PIXELS) return true;
+            if (patch.corners.length >= 3 && Math.hypot(at[0] - patch.corners[0][0], at[1] - patch.corners[0][1]) <= CORNER_PIXELS){
+                finishPatchPolygon();
+                return true;
+            }
+            patch.corners.push(at);
+            drawPatch();
+            if (handlers.onPatchCorners) handlers.onPatchCorners(patch.corners.length);
+            return true;
+        }
+        if (patch.phase === "place") dropPatchCopy();
+        return true;
+    }
+    function finishPatchPolygon(){
+        if (!patch || patch.shape !== "polygon" || patch.phase !== "draw" || patch.corners.length < 3) return;
+        patch.source = patchSource(false);
+        if (!patch.source) return;
+        askPatch();
+        setPatchPhase("depth");
+    }
+    function undoPatchCorner(){
+        if (!patch || patch.phase !== "draw" || !patch.corners.length) return;
+        patch.corners.pop();
+        drawPatch();
+        if (handlers.onPatchCorners) handlers.onPatchCorners(patch.corners.length);
+    }
+    // The surface under the pointer by a raycast (where the GPU pick is missing): {point, normal facing the view}
+    function surfaceHitRay(event){
+        const point = surfacePoint(event);
+        if (!point) return null;
+        return {point, normal: camera.position.clone().sub(point).normalize()};
+    }
+    // The wheel while Clone Patch is on: the depth while it is set, the copy's turn while placing (with Shift, the
+    // view zooms). Answers whether it took the event
+    function onPatchWheel(event){
+        if (!patch || patch.phase === "draw") return false;
+        const delta = event.deltaY || event.deltaX;
+        if (!delta) return true;
+        if (event.shiftKey && patch.phase === "place") return false;
+        if (patch.phase === "depth") setPatchDepth(Math.max(PATCH_DEPTHS[0], patch.depth) * (delta < 0 ? PATCH_STEP : 1 / PATCH_STEP));
+        else {
+            patch.turn = ((patch.turn + (delta < 0 ? PATCH_TURN : -PATCH_TURN)) % 360 + 360) % 360;
+            if (patch.turn > 180) patch.turn -= 360;
+            movePatchPreview();
+            if (handlers.onPatchTurn) handlers.onPatchTurn(patch.turn, patch.raise);
+        }
+        return true;
+    }
+    function onPatchKey(event){
+        if (!patch || (event.target.closest && event.target.closest("input, textarea, select"))) return;
+        if (event.key === "Escape") endPatch();
+        else if (event.key === "Enter"){
+            if (patch.phase === "draw") finishPatchPolygon();
+            else if (patch.phase === "depth") placePatch();
+            else endPatch();
+        } else if (event.key === "Backspace" && patch.phase === "draw"){
+            event.preventDefault();
+            undoPatchCorner();
+        } else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && patch.phase === "place"){
+            event.preventDefault();
+            patch.raise = round4(patch.raise + (event.key === "ArrowUp" ? PATCH_RAISE : -PATCH_RAISE));
+            movePatchPreview();
+            if (handlers.onPatchTurn) handlers.onPatchTurn(patch.turn, patch.raise);
+        }
+    }
+
+
     function resize(){
         const width = container.clientWidth, height = container.clientHeight;
         if (!width || !height) return;
@@ -185,6 +593,23 @@ export function createViewer(container, handlers){
             });
         }
         model.fills = showAtlas(model.fills, result.fills);
+        // Clone Patch's copies, drawn with their source's piece's texture (null: as before)
+        if (result.copies){
+            for (const m of model.copyMeshes){
+                m.parent.remove(m);
+                m.geometry.dispose();
+            }
+            model.copyMeshes = result.copies.map(c => {
+                const geometry = new THREE.BufferGeometry();
+                geometry.setAttribute("position", new THREE.BufferAttribute(c.positions, 3));
+                if (c.uvs) geometry.setAttribute("uv", new THREE.BufferAttribute(c.uvs, 2));
+                geometry.setIndex(new THREE.BufferAttribute(c.indices, 1));
+                const m = new THREE.Mesh(geometry, model.meshes[c.piece].material);
+                m.layers.enable(PICK_LAYER);
+                model.meshes[0].parent.add(m);
+                return m;
+            });
+        }
         // The clones' chunks: those changed drawn again, those no longer sent dropped
         const keep = new Set([...result.clones.kept, ...result.clones.changed.map(c => c.key)]);
         for (const [key, mesh] of model.clones) if (!keep.has(key)){
@@ -438,32 +863,50 @@ export function createViewer(container, handlers){
         camera: new THREE.PerspectiveCamera(),
         pixels: new Float32Array(PICK_SIZE * PICK_SIZE * 4),
     } : null;
-    function gpuHit(event){
+    // reach: pixels; when the pointer is over a hole, the surface nearest it within that square instead (Clone Patch's
+    // copies go over holes)
+    function gpuHit(event, reach = 0){
         if (!pick) return undefined;
         const rect = canvas.getBoundingClientRect();
-        const x = event.clientX - rect.left, y = event.clientY - rect.top, half = (PICK_SIZE - 1) / 2;
-        pick.camera.copy(camera);
-        pick.camera.setViewOffset(rect.width, rect.height, x - half - 0.5, y - half - 0.5, PICK_SIZE, PICK_SIZE);
-        pick.camera.layers.set(PICK_LAYER);
-        const before = {target: renderer.getRenderTarget(), override: scene.overrideMaterial, alpha: renderer.getClearAlpha(), color: renderer.getClearColor(new THREE.Color())};
-        scene.overrideMaterial = pick.material;
-        renderer.setRenderTarget(pick.target);
-        renderer.setClearColor(0x000000, 0);
-        renderer.clear();
-        renderer.render(scene, pick.camera);
-        renderer.readRenderTargetPixels(pick.target, 0, 0, PICK_SIZE, PICK_SIZE, pick.pixels);
-        renderer.setRenderTarget(before.target);
-        renderer.setClearColor(before.color, before.alpha);
-        scene.overrideMaterial = before.override;
+        const x = event.clientX - rect.left, y = event.clientY - rect.top, c = (PICK_SIZE - 1) / 2;
+        // The square of the view `size` pixels a side about the pointer, drawn into the PICK_SIZE target
+        const draw = size => {
+            pick.camera.copy(camera);
+            pick.camera.setViewOffset(rect.width, rect.height, x - size / 2, y - size / 2, size, size);
+            pick.camera.layers.set(PICK_LAYER);
+            const before = {target: renderer.getRenderTarget(), override: scene.overrideMaterial, alpha: renderer.getClearAlpha(), color: renderer.getClearColor(new THREE.Color())};
+            scene.overrideMaterial = pick.material;
+            renderer.setRenderTarget(pick.target);
+            renderer.setClearColor(0x000000, 0);
+            renderer.clear();
+            renderer.render(scene, pick.camera);
+            renderer.readRenderTargetPixels(pick.target, 0, 0, PICK_SIZE, PICK_SIZE, pick.pixels);
+            renderer.setRenderTarget(before.target);
+            renderer.setClearColor(before.color, before.alpha);
+            scene.overrideMaterial = before.override;
+        };
         // Rows from the bottom
         const at = (i, j) => {
             const k = 4 * ((PICK_SIZE - 1 - j) * PICK_SIZE + i);
             return pick.pixels[k + 3] > 0 ? new THREE.Vector3(pick.pixels[k], pick.pixels[k + 1], pick.pixels[k + 2]) : null;
         };
-        const c = half, point = at(c, c);
+        draw(PICK_SIZE);
+        let ci = c, cj = c, point = at(c, c);
+        if (!point && reach > PICK_SIZE){
+            draw(reach);
+            let best = Infinity;
+            for (let j = 0; j < PICK_SIZE; j++) for (let i = 0; i < PICK_SIZE; i++){
+                const d = (i - c) ** 2 + (j - c) ** 2, found = d < best ? at(i, j) : null;
+                if (found){
+                    best = d;
+                    [ci, cj, point] = [i, j, found];
+                }
+            }
+        }
         if (!point) return null;
         const side = (a, b) => (a && b ? b.clone().sub(a) : a ? point.clone().sub(a) : b ? b.clone().sub(point) : null);
-        const across = side(at(0, c), at(PICK_SIZE - 1, c)), down = side(at(c, 0), at(c, PICK_SIZE - 1));
+        const across = side(at(Math.max(0, ci - c), cj), at(Math.min(PICK_SIZE - 1, ci + c), cj));
+        const down = side(at(ci, Math.max(0, cj - c)), at(ci, Math.min(PICK_SIZE - 1, cj + c)));
         let normal = across && down ? new THREE.Vector3().crossVectors(across, down) : null;
         const towards = camera.position.clone().sub(point);
         if (!normal || normal.lengthSq() === 0) normal = towards.clone();
@@ -541,6 +984,7 @@ export function createViewer(container, handlers){
     // (onPaintStroke); Alt+drag or the middle button turns the view, right-drag moves it; the wheel or [ and ] size
     // the brush, Shift+wheel zooms. Clone's first click picks its source (onPaintSource).
     function startPaint(op, radius, source){
+        endPatch();
         if (!model) return;
         cancelMeasure();
         cancelLine();
@@ -687,6 +1131,11 @@ export function createViewer(container, handlers){
     // The wheel while painting: sizes the brush; with Shift, zooms the view (as the wheel does otherwise). Caught
     // before the view's controls see it.
     function onWheel(event){
+        if (patch && onPatchWheel(event)){
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+        }
         if (!paint) return;
         event.preventDefault();
         event.stopPropagation();
@@ -729,6 +1178,7 @@ export function createViewer(container, handlers){
     // LINE_LEAST points; Backspace takes back the last point. The view still turns between clicks.
     // skip: the edit the line is for, left out of the view meanwhile
     function startLine(skip = -1){
+        endPatch();
         cancelMeasure();
         endPaint();
         endBrush();
@@ -792,6 +1242,7 @@ export function createViewer(container, handlers){
     // finishMeasure ends it once it has its least points (a Height ends at its second); Backspace takes back the last
     // point. The view still turns between clicks.
     function startMeasure(kind, least){
+        endPatch();
         endPaint();
         endBrush();
         cancelPolygon();
@@ -1021,6 +1472,7 @@ export function createViewer(container, handlers){
         return [event.clientX - rect.left, event.clientY - rect.top];
     }
     function onPointerMove(event){
+        if (patch && onPatchMove(event)) return;
         if (paint){
             onPaintMove(event);
             return;
@@ -1070,6 +1522,7 @@ export function createViewer(container, handlers){
     container.addEventListener("pointerdown", onPaintAlt, {capture: true});
     function onPointerDown(event){
         if (paint && onPaintDown(event)) return;
+        if (patch && onPatchDown(event)) return;
         if (brush){
             brush.down = true;
             brush.at = strokePoint(event);
@@ -1098,6 +1551,7 @@ export function createViewer(container, handlers){
         pointer.down = true;
     }
     function onPointerUp(event){
+        if (patch && onPatchUp(event)) return;
         if (paint){
             onPaintUp(event);
             return;
@@ -1170,6 +1624,10 @@ export function createViewer(container, handlers){
         pointer.down = false;
     }
     function onDoubleClick(event){
+        if (patch){
+            if (patch.phase === "draw") finishPatchPolygon();
+            return;
+        }
         if (placing){
             finishLine();
             return;
@@ -1243,6 +1701,7 @@ export function createViewer(container, handlers){
         }
     }
     function onKey(event){
+        onPatchKey(event);
         if (measuring && !(event.target.closest && event.target.closest("input, textarea, select"))){
             if (event.key === "Escape") cancelMeasure();
             else if (event.key === "Enter") finishMeasure();
@@ -1288,6 +1747,7 @@ export function createViewer(container, handlers){
 
     // Drawing a lasso: the view holds still while the pointer draws around what to cut, and letting go closes it
     function startLasso(){
+        endPatch();
         cancelMeasure();
         endPaint();
         cancelLine();
@@ -1311,6 +1771,7 @@ export function createViewer(container, handlers){
     // Painting with the brush: the view holds still while strokes are painted, each letting go one stroke, until
     // endBrush (Done or Escape)
     function startBrush(size, restore){
+        endPatch();
         cancelMeasure();
         endPaint();
         cancelLine();
@@ -1353,6 +1814,7 @@ export function createViewer(container, handlers){
     }
 
     function startPolygon(){
+        endPatch();
         cancelMeasure();
         endPaint();
         cancelLine();
@@ -1491,7 +1953,7 @@ export function createViewer(container, handlers){
             } finally {
                 loadingWorker = null;
             }
-            model = {group: gltf.scene, meshes, pieces, surface, kept: null, counts: null, fills: null, clones: new Map(),
+            model = {group: gltf.scene, meshes, pieces, surface, kept: null, counts: null, fills: null, clones: new Map(), copyMeshes: [],
                 worker, seq: 0, shownSeq: 0, busy: false};
             // The edits that could not be worked out: the view keeps the last it showed, and the page says so
             const failed = message => {
@@ -1503,6 +1965,7 @@ export function createViewer(container, handlers){
             worker.onmessage = event => {
                 if (!model || model.worker !== worker) return;
                 if (event.data.type === "result") showModelResult(event.data);
+                else if (event.data.type === "patch") showPatch(event.data);
                 else if (event.data.type === "error" && event.data.seq === model.seq) failed(event.data.message);
             };
             // The worker itself ended (out of memory): no answer comes, and none will
@@ -1592,9 +2055,12 @@ export function createViewer(container, handlers){
             return shown ? shown.reduce((a, b) => a + b, 0) : 0;
         },
         startMeasure, cancelMeasure, finishMeasure, undoMeasurePoint, setMeasurements,
+        startPatch, setPatchShape, setPatchDepth, setPatchMode, placePatch, endPatch, finishPatchPolygon, undoPatchCorner,
         startPolygon, cancelPolygon, finishPolygon, startLasso, cancelLasso, startLine, cancelLine, finishLine, undoLinePoint, startPaint, setPaint, endPaint, startBrush, setBrushSize, setBrushRestore, endBrush, goTo, frameView, topView,
         dispose(){
             stopped.abort();
+            endPatch(false);
+            if (depthControl.parentNode) depthControl.parentNode.removeChild(depthControl);
             if (loadingWorker) loadingWorker.terminate();
             renderer.setAnimationLoop(null);
             if (pick){

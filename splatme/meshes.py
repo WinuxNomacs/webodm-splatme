@@ -62,6 +62,12 @@ MAX_RAISE = 1  # metres a Raise or Lower stroke moves the surface, at most
 SHAPES = ("box", "polygon", "lasso", "brush")
 OPS = ("delete", "object", "move")  # the shapes' ops
 OBJECT_SHAPES = ("polygon", "lasso")  # the shapes Remove Object takes (and the brush, a paint edit)
+PATCH_SHAPES = ("rectangle", "circle", "polygon")  # Clone Patch's sources
+PATCH_MODES = ("fill", "replace")
+MAX_COPIES = 50  # as meshEdits.MAX_COPIES
+MAX_DEPTH = 50  # metres: how far behind the surface a Clone Patch's source reaches, at most
+MAX_TURN = 360  # degrees a copy turns, either way
+MAX_COPY_RAISE = 20  # metres a copy is raised or lowered
 MODEL_DIR = "model"  # in the task's data/splatme: the textured model's original files
 FILES = ("odm_textured_model_geo.glb", "odm_textured_model_geo.obj", "odm_textured_model_geo.mtl")
 GLB, OBJ, MTL = FILES
@@ -108,6 +114,9 @@ def clean(given):
             continue
         if edit.get("type") == "paint":
             out.append(clean_paint(edit, i))
+            continue
+        if edit.get("type") == "clonepatch":
+            out.append(clean_clonepatch(edit, i))
             continue
         op = edit.get("op")
         if op not in OPS or edit.get("type") not in SHAPES:
@@ -211,6 +220,47 @@ def clean_paint(edit, i):
     return out
 
 
+def clean_clonepatch(edit, i):
+    """A Clone Patch edit (meshEdits.js's clonePatch): its source on the screen and its copies, checked. Raises EditsError."""
+    source = edit.get("source")
+    if not isinstance(source, dict) or source.get("shape") not in PATCH_SHAPES:
+        raise edits.EditsError(f"Edit {i}'s source must be a rectangle, a circle or a polygon.")
+    out_source = {"shape": source["shape"]}
+    if source["shape"] == "circle":
+        out_source["centre"] = edits.numbers(source.get("centre"), 2, f"Edit {i}'s centre")
+        out_source["radius"] = edits.number(source.get("radius"), f"Edit {i}'s radius", positive=True)
+    else:
+        ring = source.get("ring")
+        if not isinstance(ring, list) or not 3 <= len(ring) <= edits.MAX_CORNERS:
+            raise edits.EditsError(f"Edit {i}'s source must have from 3 to {edits.MAX_CORNERS} corners.")
+        out_source["ring"] = [edits.numbers(p, 2, f"Edit {i}'s corners") for p in ring]
+    out_source["aspect"] = edits.number(source.get("aspect", 1), f"Edit {i}'s aspect", positive=True)
+    depth = edits.number(source.get("depth", 0), f"Edit {i}'s depth")
+    if not 0 <= depth <= MAX_DEPTH:
+        raise edits.EditsError(f"Edit {i}'s depth must be from 0 to {MAX_DEPTH} m.")
+    out_source["depth"] = depth
+    edits.clean_view(source, out_source, i)
+    copies = edit.get("copies")
+    if not isinstance(copies, list) or not 1 <= len(copies) <= MAX_COPIES:
+        raise edits.EditsError(f"Edit {i} must have from 1 to {MAX_COPIES} copies.")
+    out_copies = []
+    for copy in copies:
+        if not isinstance(copy, dict) or copy.get("mode") not in PATCH_MODES:
+            raise edits.EditsError(f"Edit {i} has a copy that is neither Fill nor Replace.")
+        normal = edits.numbers(copy.get("normal"), 3, f"Edit {i}'s copy's normal")
+        if not any(normal):
+            raise edits.EditsError(f"Edit {i}'s copy's normal must not be 0.")
+        turn = edits.number(copy.get("turn", 0), f"Edit {i}'s copy's turn")
+        raise_by = edits.number(copy.get("raise", 0), f"Edit {i}'s copy's height")
+        if not -MAX_TURN <= turn <= MAX_TURN:
+            raise edits.EditsError(f"Edit {i}'s copy's turn must be from -{MAX_TURN} to {MAX_TURN} degrees.")
+        if not -MAX_COPY_RAISE <= raise_by <= MAX_COPY_RAISE:
+            raise edits.EditsError(f"Edit {i}'s copy's height must be from -{MAX_COPY_RAISE} to {MAX_COPY_RAISE} m.")
+        out_copies.append({"at": edits.numbers(copy.get("at"), 3, f"Edit {i}'s copy's place"), "normal": normal,
+                           "turn": turn, "raise": raise_by, "mode": copy["mode"]})
+    return {"type": "clonepatch", "source": out_source, "copies": out_copies}
+
+
 def shift(given, dx, dy):
     """The edits moved by dx, dy: the shapes as edits.shift moves them, the rest as they are."""
     out = []
@@ -223,6 +273,11 @@ def shift(given, dx, dy):
                         **({"source": moved(edit["source"]), "target": moved(edit["target"])} if "source" in edit else {})})
         elif edit.get("type") == "straighten":
             out.append({**edit, "points": [moved(p) for p in edit["points"]]})
+        elif edit.get("type") == "clonepatch":
+            # Its source's view as a lasso's is moved (the shape stays on the screen), its copies' places
+            (view,) = edits.shift([{"type": "lasso", **edit["source"]}], dx, dy)
+            source = {k: v for k, v in view.items() if k != "type"}
+            out.append({**edit, "source": source, "copies": [{**c, "at": moved(c["at"])} for c in edit["copies"]]})
         elif "op" in edit:
             shape = {k: v for k, v in edit.items() if k != "op"}
             (shifted,) = edits.shift([shape], dx, dy)
@@ -390,7 +445,7 @@ def start_apply(task, username):
     record = {
         "state": training.APPLYING, "run": run, "waiting": run, "user": username, "status": "", "error": None,
         "started": now, "updated": now, "finished": None, "removed": None, "flattened": None, "moved": None, "filled": None, "added": None, "cloned": None,
-        "triangles": None,
+        "copied": None, "triangles": None,
     }  # fmt: skip
     with transaction.atomic():
         training.lock_records()
@@ -564,7 +619,7 @@ def apply(task_id, run):
                 keep_originals(task)
                 replace_model(task, out)
             else:
-                result = {"removed": 0, "flattened": 0, "moved": 0, "filled": 0, "added": 0, "cloned": 0, "triangles": None}
+                result = {"removed": 0, "flattened": 0, "moved": 0, "filled": 0, "added": 0, "cloned": 0, "copied": 0, "triangles": None}
                 if kept(task):
                     restore_model(task)
             drop_cached_models(task)
@@ -572,7 +627,7 @@ def apply(task_id, run):
             save_size(task)
         report(task_id, run, state="completed", status="", finished=time.time(), removed=result.get("removed"),
                flattened=result.get("flattened"), moved=result.get("moved"), cloned=result.get("cloned"), filled=result.get("filled"), added=result.get("added"),
-               triangles=result.get("triangles"))  # fmt: skip
+               copied=result.get("copied"), triangles=result.get("triangles"))  # fmt: skip
     except training.Superseded:
         pass
     except OSError as e:
