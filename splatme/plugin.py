@@ -69,13 +69,23 @@ def bundle_version(name):
 
 class Plugin(PluginBase):
     def main_menu(self):
-        # WebODM shows a plugin's menu item to every user: Tasks, where splats are trained, and Settings, with the
-        # node's state and address and the user's own options for a new task. Administration, which WebODM shows
-        # only to staff, has the node's settings (main.js)
+        # WebODM shows a plugin's menu item to every user: Tasks, where splats are trained, Settings, with the node's
+        # state and the user's own options for a new task, and Node Settings, the admin page (for staff). WebODM
+        # hides no item of a submenu, so main.js takes Node Settings out of the page for anyone without
+        # Administration, which WebODM draws only for staff. Before WebODM 4.1.0, it is the only way to the page
         return [Menu("SplatMe", "#", "fa fa-splat fa-fw", [
             Menu("Tasks", self.public_url(""), "fa fa-tasks fa-fw"),
             Menu("Settings", self.public_url("settings/"), "fa fa-cog fa-fw"),
+            Menu("Node Settings", self.public_url("admin/"), "fa fa-server fa-fw"),
         ])]
+
+    def admin_menu(self):
+        # Administration's own item (WebODM 4.1.0 and later; an older WebODM does not ask)
+        return [Menu("SplatMe", self.public_url("admin/"), "fa fa-splat fa-fw")]
+
+    def settings_button_url(self):
+        # The cog on SplatMe's row in Administration → Plugins (WebODM 4.1.0 and later)
+        return self.public_url("admin/")
 
     def include_js_files(self):
         return ["main.js"]
@@ -94,7 +104,8 @@ class Plugin(PluginBase):
         def settings_page(request):
             return render(request, self.template_path("settings.html"), {"title": "SplatMe Settings", **parts})
 
-        # Staff accounts see Administration and so its SplatMe item; only superusers change what is on it
+        # Staff accounts see Administration and so its SplatMe item, and Node Settings; only superusers change what is
+        # on it
         @login_required
         def admin_page(request):
             if not request.user.is_staff:

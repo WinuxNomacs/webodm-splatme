@@ -1912,6 +1912,25 @@ class TestSplatMe(BootTestCase):
         self.assertEqual(self.client.post(f"{API}/node", {"url": "http://elsewhere:3100"}).status_code, 403)
         self.assertEqual(self.client.post(f"{API}/automation/shared", {"steps": 30}).status_code, 403)
 
+    def test_the_admin_page_is_node_settings_in_the_menu_an_administration_item_and_the_plugins_cog(self):
+        # Node Settings is in SplatMe's menu for everyone (main.js takes it out for anyone without Administration)
+        self.assertContains(self.client.get("/dashboard/"), 'href="/plugins/splatme/admin/"', count=1)
+        plugin = get_plugin_by_name("splatme")
+        self.assertEqual(plugin.settings_button_url(), "/plugins/splatme/admin/")
+        self.assertEqual([(m.label, m.link) for m in plugin.admin_menu()], [("SplatMe", "/plugins/splatme/admin/")])
+
+        # A superuser has it twice: in SplatMe's menu and in Administration (WebODM 4.1.0), and the cog in Plugins
+        admin = APIClient()
+        admin.login(username="testsuperuser", password="test1234")
+        dashboard = admin.get("/dashboard/")
+        self.assertContains(dashboard, 'href="/plugins/splatme/admin/"', count=2)
+        self.assertContains(dashboard, '<a href="/plugins/splatme/admin/"><i class="fa fa-splat fa-fw"></i> SplatMe</a>', html=True)
+        self.assertContains(admin.get("/admin/app/plugin/"), 'href="/plugins/splatme/admin/"><i class="fa fa-cog"></i></a>')
+
+        # The page's own menu has both links, drawn by WebODM, whose page script expands the sections holding the link
+        # to the page it is on (an item a script adds later is not found, and Administration collapsed)
+        self.assertContains(admin.get("/plugins/splatme/admin/"), 'href="/plugins/splatme/admin/"', count=2)
+
     def test_everyone_sees_the_nodes_state_and_only_administrators_its_address_and_change_them(self):
         res = self.client.get(f"{API}/node")
         self.assertEqual(res.status_code, 200)

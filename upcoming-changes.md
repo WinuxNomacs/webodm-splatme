@@ -20,7 +20,18 @@ None open.
    admin page registered through `admin_menu()` and `settings_button_url()`, and a Node Settings item in SplatMe's
    own menu instead of main.js's insertion. It ships with the next feature phase, not on its own (the user,
    2026-11-28). See "29. WebODM 4.1.0 and its Administration hooks (planned 2026-11-28)".
-2. Then the next feature phase, chosen with the user from Then and Later below.
+2. Bug (the user, 2026-11-29): on Administration → SplatMe the side menu's Administration collapses; it should stay
+   expanded. Cause, found 2026-11-29: WebODM's page script (`app/templates/app/base.html`) marks the link to the
+   current page and expands its section once the page is ready, before 0.5.0's main.js inserts the Administration
+   item, so no link matches. Phase 1 has WebODM draw the item (`admin_menu()`, 4.1.0) and Node Settings
+   (`main_menu()`, every 4.x), which the script then finds: headless on the dev server with phase 1's code, the page
+   shows Administration expanded with SplatMe active, and SplatMe's menu expanded with Node Settings active. Left:
+   the user confirms in their browser after a reload; a Django test that the page's menu has both links (the script
+   is WebODM's); on WebODM 4.0.x only SplatMe's menu expands, as it has no Administration item. If it still
+   collapses there, find what differs from the headless check. Done 2026-11-29: the user confirmed it expanded in their browser; the test is in
+   `test_the_admin_page_is_node_settings_in_the_menu_an_administration_item_and_the_plugins_cog` (branch
+   `webodm-4.1`).
+3. Then the next feature phase, chosen with the user from Then and Later below.
 
 Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix with Straighten's), AF
 (minimatch), and a test of Ignore Sky's mask mode. SplatMe supports WebODM 4.0.0 and later (the user, 2026-11-28): with
@@ -5216,6 +5227,25 @@ page is registered instead of inserted by main.js.
 6. Live (headless, on the dev stack at 4.1.0): the side menu as a superuser, a staff user and a plain user; the
    Plugins cog; View in 3D on splats in the new viewer; Edit Splats' Measure, Volume included; no console errors.
    Then the editor-check scenario of Measure once more.
+
+**Found while building** (2026-11-29): WebODM's side menu applies `admin_only` to a plugin's top-level menu only,
+never to the items of its submenu (4.0.0, 4.0.1 and 4.1.0 alike), so Node Settings would show to everyone. The user
+chose to have main.js take it out of the page for anyone without Administration (its Plugins link), which WebODM
+draws only for staff. Node Settings' icon is `fa-server` (beside Tasks' and Settings' own), the Administration
+item keeps `fa-splat`.
+
+**Progress** (2026-11-29, branch `webodm-4.1`, 3abe79c): built and tested (Django 222, Jest 251 with main.js's new
+test, which fails on the old main.js; the node's tests, Ruff, ESLint, the docs build). Live on the dev server
+(4.1.0's code from the checkout; WebODM's own page bundle still from an earlier master): a superuser's menu has
+SplatMe → Node Settings and Administration → SplatMe, the Plugins cog opens the page; a plain user's menu has
+neither and the page refuses them; no console error but livereload's. The dev stack restarted on the 4.1.0 image
+(2026-11-29, once the user cancelled the training on the LichtFeld node; the checkout had been moved to WebODM's
+master by someone on 2026-11-28, now pinned at `v4.1.0`, the same commit), WebODM's 4.1.0 bundles built. Live on
+it: the check task's splats in WebODM's new 3D viewer from `?t=splats` (model.rad loaded, no console error); Edit
+Splats' Measure on a copy of the check task (editor-check): Distance 6.859 m from two snapped picks, a Volume through
+4.1.0's `calc_volume` (0.0659 m³ over 9.16 m², answered in 4 s), and corners near the model's edge answered with
+the DSM message. A pick on a hole in the 3D model (the driveway's specks) adds no point, as designed. Merged
+2026-11-29.
 
 **Failure list**: none new: no unattended code changes. A WebODM older than 4.1.0 calls neither hook (PluginBase's
 defaults are not involved: an unknown method is never called), and the template filters `admin_only`.
