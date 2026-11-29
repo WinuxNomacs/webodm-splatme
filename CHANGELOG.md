@@ -7,6 +7,9 @@ where a release needs a newer one.
 
 Works on WebODM 4.0.0 and later again (0.5.0 asked for 4.0.1, which nothing in it needed), and tested on 4.1.0.
 
+- **Clone Patch** on the 3D model (Edit Splats, **3D Model**, under Repair): outline a good piece of the model as a
+  rectangle, circle or polygon, reaching as deep behind its surface as needed, then place copies of it, shape and
+  texture, over holes (**Fill**) or over what should go (**Replace**), each turned and raised as needed.
 - SplatMe's admin page is also **SplatMe → Node Settings**, for staff, and on WebODM 4.1.0 and later WebODM itself
   lists it under Administration and gives SplatMe's row in **Administration → Plugins** a settings button. SplatMe
   no longer adds its item to Administration's menu itself.

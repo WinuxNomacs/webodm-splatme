@@ -23,7 +23,8 @@ A task can be edited once WebODM has made its textured model (its GLB, OBJ and M
 The repairs most work needs are on the **Brush** (B), which paints on the surface ([The Brush](#the-brush)). The
 **Repair** buttons under the tools start each repair: **Fill**, **Clone Texture**, **Smooth**, **Flatten** and
 **Remove Object** start the Brush in that mode ([Remove Object](#remove-object)); **Straighten** asks for a line
-([Straighten](#straighten)); **Move** adds a box that moves what it covers, in the middle of the model, to move and
+([Straighten](#straighten)); **Clone Patch** copies a good piece of the model over holes or over something else
+([Clone Patch](#clone-patch)); **Move** adds a box that moves what it covers, in the middle of the model, to move and
 size like any box.
 
 **Add Box** (X), **Draw Polygon** (P) and **Lasso** (L) are for large areas, drawn as on Editing Splats (see
@@ -90,6 +91,31 @@ last end (where the tracing began or ended), each on its own: the line tilts abo
 made level, or set to a pitch. Picked in the list, any point of the line can be dragged on the model, or
 **Draw the Line Again**; while a line is traced, the view leaves its edit out, so what it hid can be clicked.
 
+### Clone Patch
+
+**Clone Patch** copies a good piece of the model, its shape and its texture, to other places: lawn over a patchy
+lawn, a whole piece of roof over a broken one, a bush, a window. First outline the good piece, as a **Rectangle**
+or a **Circle** (drag across it; what it takes lights up as you drag) or a **Polygon** (click its corners; a line
+follows the pointer from the last, and a double-click on a corner, or **Finish**, closes it; Backspace takes back
+the last corner). The view holds still while you outline.
+
+What is lit is what is copied: the surface you outlined, and whatever lies behind it as deep as **Depth** (30 cm at
+first). Drag the arrows beside the outline up or down, or turn the wheel, to reach deeper (a whole bush down to the
+ground under it) or less deep; the surface at the front is always taken. **Outline Again** starts over, and **Place
+Copies** goes on once something is lit.
+
+Then move the pointer over the model: a copy follows it, lying on the surface under the pointer. Click to place it,
+as many times as needed (up to 50 copies). The wheel turns the next copy (15 degrees a notch), Up and Down raise or
+lower it (5 cm a press), and dragging still turns the view (Shift+wheel zooms). Each copy is one of:
+
+- **Fill**: the copy fills the holes under it, and the surface under the rest of it keeps its shape but takes the
+  copy's texture. For a patch of lawn or gravel, or roof over a roof that is the right shape.
+- **Replace**: the copy takes the place of what is under it, shape and all. For an object, a piece of roof, a wall.
+
+Switch between them at any time while placing. Each copy is one **Undo**. **Done** or Escape stops; the edit's
+**Place More Copies** in the list places more of the same piece later. Edits below it in the list act on its
+copies too: a Remove Inside or Keep Inside shape, and the Brush's **Remove** and **Restore**.
+
 The picked edit's settings show under the list, each with **-** and **+** to change it a step at a time, and each
 step is one **Undo**: Move Inside's **Up**, **East** and **North** (5 cm a step), **Stretch East**, **Stretch North**
 and **Stretch Up** (5%) and **Soft Edge** (0.25 m); Straighten's **Strength** (10%), **Reach** (5 cm), **Soft
@@ -120,8 +146,8 @@ all and can cover some of the ground around them: draw the shape again, smaller.
 replaces its texture with one you choose.
 
 The view shows the edits as they change, by the same rule **Update the Model** uses, and the line under it says
-how many triangles the model has, how many the edits remove and retexture, how many points they move and how many
-holes they fill. **Undo**, **Redo**, **Clear Edits**, the keys, moving around (a double-click centres the view on
+how many triangles the model has, how many the edits remove, retexture and copy, how many points they move and
+how many holes they fill. **Undo**, **Redo**, **Clear Edits**, the keys, moving around (a double-click centres the view on
 the surface under the pointer) and saving work as on [Editing Splats](editing.md#moving-around), and
 [Measuring](editing.md#measuring) too, on the model's surface.
 
@@ -134,8 +160,8 @@ are now. **Cancel**, beside the button while it runs, stops it and leaves the mo
 
 The first update keeps the model's original files in the task's `data/splatme/model` folder, and every update
 starts from them, so edits never pile up. To make the model whole again, **Clear Edits**, then **Update the
-Model**. The Clone brush and the wide fills share one texture of at most 16,384 pixels a side: an update that
-needs more is refused and says so (clone less of the model, or fill fewer wide holes).
+Model**. The Clone brush, Clone Patch's Fill copies and the wide fills share one texture of at most 16,384 pixels
+a side: an update that needs more is refused and says so (clone less of the model, or fill fewer wide holes).
 
 **Textured Model (3D Tiles)** and **All** in WebODM's Download menu keep the unedited model, for anyone who may
 download the task: an object or a person removed in the editor can still be seen there.

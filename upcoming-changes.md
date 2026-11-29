@@ -16,10 +16,9 @@ None open.
 
 **Up next**
 
-1. Clone Patch on the 3D model (E1, planned with the user 2026-11-29): a source selected on the model's surface
-   (rectangle, circle or polygon, with a depth), copies of its shape and texture placed over holes, each in Fill or
-   Replace mode. Ships with WebODM 4.1.0's phase (unreleased). See "30. Clone Patch on the 3D model (planned
-   2026-11-29)". The splats' Clone (E1 on the splats) follows as its own phase.
+1. The splats' Clone (E1 on the splats): a source box, copies moved and turned, the spherical harmonics rotated
+   about the vertical. To plan with the user. The Clone Patch selection could also serve the other shape tools
+   (the user's decision 2026-11-29, a later phase).
 
 Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix with Straighten's), AF
 (minimatch), and a test of Ignore Sky's mask mode. SplatMe supports WebODM 4.0.0 and later (the user, 2026-11-28):
@@ -84,6 +83,9 @@ Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix
 
 **Done**
 
+- Clone Patch on the 3D model (built 2026-11-29, branch `clone-patch`, merged): the selection, its depth, copies
+  in Fill or Replace, Place More Copies, Update the Model. Unreleased, with WebODM 4.1.0's phase. See "30. Clone
+  Patch on the 3D model (built 2026-11-29)".
 - WebODM 4.1.0 and its Administration hooks (built 2026-11-29, branch `webodm-4.1`, merged): the page registered
   through `admin_menu()` and `settings_button_url()`, SplatMe → Node Settings (main.js hides it from non-staff),
   `webodmMinVersion` 4.0.0, the dev stack on 4.1.0. Unreleased: ships with the next feature phase. With it, the
@@ -5243,7 +5245,30 @@ the DSM message. A pick on a hole in the 3D model (the driveway's specks) adds n
 **Failure list**: none new: no unattended code changes. A WebODM older than 4.1.0 calls neither hook (PluginBase's
 defaults are not involved: an unknown method is never called), and the template filters `admin_only`.
 
-### 30. Clone Patch on the 3D model (planned 2026-11-29)
+### 30. Clone Patch on the 3D model (built 2026-11-29)
+
+**Where it is**: `public/meshEdits.js` (`patchSelection`, `patchPlane`, `copyMatrix`, `clonePatch`, `editCopies`,
+`copyPieces`), `public/editor/modelWorker.js` (the `patch` message), `public/editor/viewer.js` (the session:
+draw, depth, place), `Editor.jsx` (its panel, Place More Copies), `meshes.py` (`clean_clonepatch`, the shift),
+`meshApply.mjs` (`copied`). Tests: `public/__tests__/clonePatch.test.js` (14), the Django test
+`test_clone_patch_is_checked_kept_in_the_tasks_projection_and_copies_its_source_in_the_update`. Docs: Editing the
+3D Model's "Clone Patch", the API page.
+
+**As built**: the selection is a CPU z-buffer of the model's triangles over the shape's screen box (256 cells); a
+triangle is taken when its centre is inside the shape and it is within the depth (plus 5 cm) of the nearest surface
+there. Copies keep their source's texture coordinates (no new texture); Fill retextures the surface under a copy
+with Clone Texture's clone. Limits: 200,000 source triangles, 50 copies, depth 0 to 50 m, turn -360 to 360, raise
+-20 to 20 m. The selection was not made reusable by the other shape tools yet.
+
+**Live check (2026-11-29, check task copy)**: the source in 1 s on 854,042 triangles; a copy's preview in 0.4 to
+1.2 s; circle, polygon (its line to the pointer, Finish), the depth arrows (30 cm to 1.4 m) and the wheel; Undo and
+Redo; Update the Model in 9 s, `copied` 6,168 and `cloned` 8,061, as the preview said, `applied` true. Found and
+fixed: the panel kept Rectangle when another shape was picked (stale state in two changes in one event), and a
+click over a small hole placed nothing (placing now takes the surface nearest the pointer within 41 pixels). A
+first attempt timed out loading pages: a LichtFeld training held the GPU, and the headless browser's GPU process
+stalled until it ended.
+
+(Planned 2026-11-29:)
 
 **The request**: E1 of section 23 (clone patches that fill holes), planned with the user on 2026-11-29.
 
