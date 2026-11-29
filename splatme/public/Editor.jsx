@@ -697,7 +697,7 @@ class EditorPanel extends React.Component {
         this.endTool();
         const { edits, loaded, info } = this.state;
         if (!loaded || !info.can_edit || edits.length >= MAX_EDITS) return;
-        this.change([...edits, newBox(loaded.frame)], edits.length);
+        this.change([...edits, newBox(loaded.frame, this.viewer.viewCentre())], edits.length);
     };
 
     // A Repair button: the surface brush in its mode, Straighten's line to click, or a box doing its op in the middle
@@ -719,7 +719,7 @@ class EditorPanel extends React.Component {
             this.drawLine(-1);
             return;
         }
-        this.change([...edits, {...newBox(loaded.frame), op}], edits.length);
+        this.change([...edits, {...newBox(loaded.frame, this.viewer.viewCentre()), op}], edits.length);
     }
 
     // Clone Patch: its source drawn, its depth set, then copies placed, each one Undo; index: an edit to place more

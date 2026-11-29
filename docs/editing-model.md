@@ -24,7 +24,7 @@ The repairs most work needs are on the **Brush** (B), which paints on the surfac
 **Repair** buttons under the tools start each repair: **Fill**, **Clone Texture**, **Smooth**, **Flatten** and
 **Remove Object** start the Brush in that mode ([Remove Object](#remove-object)); **Straighten** asks for a line
 ([Straighten](#straighten)); **Clone Patch** copies a good piece of the model over holes or over something else
-([Clone Patch](#clone-patch)); **Move** adds a box that moves what it covers, in the middle of the model, to move and
+([Clone Patch](#clone-patch)); **Move** adds a box that moves what it covers, in the middle of the view, to move and
 size like any box.
 
 **Add Box** (X), **Draw Polygon** (P) and **Lasso** (L) are for large areas, drawn as on Editing Splats (see

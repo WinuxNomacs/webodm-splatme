@@ -20,6 +20,7 @@ const CORNER_PIXELS = 10;  // a click this close to the first corner closes the 
 const LINE_LEAST = 3;  // points Straighten's traced line needs
 const STROKE_PIXELS = 3;  // a lasso's corners at least this far apart
 const PICK_PIXELS = 12;  // how far from the pointer a double click finds a splat to centre on
+const BOX_SHADE = 0.35;  // how much a picked box's colour shades what it covers
 const DOUBLE_CLICK_MS = 500;  // a click this soon after the last, about where it was, is a double click's second
 const BRUSH_STEP = 1.25;  // the [ and ] keys' change of the brush's size
 
@@ -737,7 +738,11 @@ export function createViewer(container, handlers){
     // A box: an outline of a unit cube in an object placed, sized and turned as the box, which the handles move
     function boxObject(edit){
         const object = new THREE.Object3D();
-        object.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), lineMaterial(edit.keep ? colors.keep : colors.remove)));
+        const color = edit.keep ? colors.keep : colors.remove;
+        object.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), lineMaterial(color)));
+        // Its inside shaded in its colour, once over all it covers on screen (its front faces only, over everything)
+        object.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({color, transparent: true, opacity: BOX_SHADE,
+            depthTest: false, depthWrite: false, side: THREE.FrontSide})));
         object.position.set(...edit.center);
         object.scale.set(...edit.size);
         object.rotation.set(0, 0, edit.turn * Math.PI / 180);
@@ -1679,6 +1684,23 @@ export function createViewer(container, handlers){
         return best;
     }
     // The same for the textured model: the surface under the pointer
+    // What is in the middle of the view: {point (the model's surface, or the splat, there; the orbit's centre when
+    // there is none), span (the view's height at that distance, in metres)}
+    function viewCentre(){
+        const rect = canvas.getBoundingClientRect();
+        const middle = {clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2};
+        let point = null;
+        if (model){
+            const found = surfacePoint(middle);
+            if (found) point = found.clone();
+        } else {
+            const best = splatUnder(middle);
+            if (best >= 0) point = new THREE.Vector3(xs[best], ys[best], zs[best]);
+        }
+        if (!point) point = controls.target.clone();
+        const distance = Math.max(camera.position.distanceTo(point), camera.near);
+        return {point: point.toArray(), span: 2 * distance * Math.tan(camera.fov * Math.PI / 360)};
+    }
     function centreOnModel(event){
         const rect = canvas.getBoundingClientRect();
         const ndc = new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
@@ -2055,7 +2077,7 @@ export function createViewer(container, handlers){
             return shown ? shown.reduce((a, b) => a + b, 0) : 0;
         },
         startMeasure, cancelMeasure, finishMeasure, undoMeasurePoint, setMeasurements,
-        startPatch, setPatchShape, setPatchDepth, setPatchMode, placePatch, endPatch, finishPatchPolygon, undoPatchCorner,
+        viewCentre, startPatch, setPatchShape, setPatchDepth, setPatchMode, placePatch, endPatch, finishPatchPolygon, undoPatchCorner,
         startPolygon, cancelPolygon, finishPolygon, startLasso, cancelLasso, startLine, cancelLine, finishLine, undoLinePoint, startPaint, setPaint, endPaint, startBrush, setBrushSize, setBrushRestore, endBrush, goTo, frameView, topView,
         dispose(){
             stopped.abort();
