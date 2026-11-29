@@ -19,8 +19,8 @@ None open.
 Nothing planned: the next feature phase is chosen with the user from Then and Later below.
 
 Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix with Straighten's), AF
-(minimatch), and a test of Ignore Sky's mask mode. SplatMe supports WebODM 4.0.0 and later (the user, 2026-11-28): with
-phase 1, `webodmMinVersion` goes back to 4.0.0 and the docs' "4.0.1 or later" with it.
+(minimatch), and a test of Ignore Sky's mask mode. SplatMe supports WebODM 4.0.0 and later (the user, 2026-11-28):
+`webodmMinVersion` is 4.0.0 again on `main`, unreleased.
 
 **Then**
 
