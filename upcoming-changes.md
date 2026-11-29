@@ -28,7 +28,9 @@ None open.
    shows Administration expanded with SplatMe active, and SplatMe's menu expanded with Node Settings active. Left:
    the user confirms in their browser after a reload; a Django test that the page's menu has both links (the script
    is WebODM's); on WebODM 4.0.x only SplatMe's menu expands, as it has no Administration item. If it still
-   collapses there, find what differs from the headless check.
+   collapses there, find what differs from the headless check. Done 2026-11-29: the user confirmed it expanded in their browser; the test is in
+   `test_the_admin_page_is_node_settings_in_the_menu_an_administration_item_and_the_plugins_cog` (branch
+   `webodm-4.1`).
 3. Then the next feature phase, chosen with the user from Then and Later below.
 
 Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix with Straighten's), AF

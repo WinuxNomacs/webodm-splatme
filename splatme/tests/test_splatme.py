@@ -1927,6 +1927,10 @@ class TestSplatMe(BootTestCase):
         self.assertContains(dashboard, '<a href="/plugins/splatme/admin/"><i class="fa fa-splat fa-fw"></i> SplatMe</a>', html=True)
         self.assertContains(admin.get("/admin/app/plugin/"), 'href="/plugins/splatme/admin/"><i class="fa fa-cog"></i></a>')
 
+        # The page's own menu has both links, drawn by WebODM, whose page script expands the sections holding the link
+        # to the page it is on (an item a script adds later is not found, and Administration collapsed)
+        self.assertContains(admin.get("/plugins/splatme/admin/"), 'href="/plugins/splatme/admin/"', count=2)
+
     def test_everyone_sees_the_nodes_state_and_only_administrators_its_address_and_change_them(self):
         res = self.client.get(f"{API}/node")
         self.assertEqual(res.status_code, 200)
