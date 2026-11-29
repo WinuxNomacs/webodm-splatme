@@ -303,6 +303,7 @@ export function colourText(edit){
 // The list's words for an edit (floaters: with how many splats they are, once known)
 export function editLabel(edit, count){
     if (edit.type === "colour") return "Colour Adjust";
+    if (edit.type === "clonepatch") return "Clone Patch, " + edit.copies.length + (edit.copies.length === 1 ? " copy" : " copies");
     if (edit.type === "floating") return "Floating Pieces";
     if (edit.type === "paint"){
         const name = {fill: "Fill", clone: "Clone", smooth: "Smooth", flatten: "Flatten", raise: edit.amount < 0 ? "Lower" : "Raise", delete: "Remove", restore: "Restore", object: "Remove Object"}[edit.op] || "Brush";

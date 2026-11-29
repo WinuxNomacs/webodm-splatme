@@ -5,9 +5,11 @@
 //
 // Messages in: {type: "load", modules: {meshEdits, editShapes} (their URLs, versioned as the page's import map gives
 // them: a worker has no import map), pieces: [{positions, indices, uvs}], images: [ImageBitmap or null]} once, then
-// {type: "edits", seq, edits}. Out: {type: "loaded", surface}, {type: "result", seq, ...} (see answerFor) or
-// {type: "error", seq, message}.
+// {type: "edits", seq, edits}, and {type: "patch", seq, edits, source} for Clone Patch's source as drawn. Out: {type:
+// "loaded", surface}, {type: "result", seq, ...} (see answerFor), {type: "patch", seq, ...} (see patchFor) or {type:
+// "error", seq, message}.
 let weld, createPreview, fillColours, fillAtlas, splitFills, sampleImage, cloneParts, packParts, applyShape;
+let patchSelection, patchPlane, copyPieces, MAX_PATCH_TRIANGLES;
 
 const SAMPLE_SIZE = 256;  // texels: the copy of each texture the smooth fills' colours come from (as meshApply.mjs's)
 const TILE = 256;  // texels: the squares of a texture read at a time, when first needed
@@ -21,7 +23,8 @@ self.onmessage = async event => {
     const message = event.data;
     if (message.type === "load"){
         try {
-            ({ weld, createPreview, fillColours, fillAtlas, splitFills, sampleImage, cloneParts, packParts } = await import(message.modules.meshEdits));
+            ({ weld, createPreview, fillColours, fillAtlas, splitFills, sampleImage, cloneParts, packParts, patchSelection, patchPlane,
+                copyPieces, MAX_PATCH_TRIANGLES } = await import(message.modules.meshEdits));
             ({ applyShape } = await import(message.modules.editShapes));
         } catch (e){
             self.postMessage({type: "error", seq: 0, message: String(e && e.stack || e)});
@@ -39,29 +42,71 @@ self.onmessage = async event => {
         }
         self.postMessage({type: "loaded", surface: {count: surface.count, faces: surface.faces, positions: surface.positions,
             vertexOf: surface.vertexOf, pieceOf: surface.pieceOf, localOf: surface.localOf}});
-        if (waiting && !working) work();
+        if ((waiting || waitingPatch) && !working) work();
         return;
     }
     if (message.type === "edits"){
         waiting = message;
         if (model && !working) work();
     }
+    if (message.type === "patch"){
+        waitingPatch = message;
+        if (model && !working) work();
+    }
 };
+let waitingPatch = null;
 
 function work(){
     working = true;
-    while (waiting){
-        const { seq, edits } = waiting;
-        waiting = null;
+    while (waiting || waitingPatch){
+        // The edits first: the view's model is what a source is drawn on
+        if (waiting){
+            const { seq, edits } = waiting;
+            waiting = null;
+            try {
+                const { answer, transfer } = answerFor(edits);
+                self.postMessage({type: "result", seq, ...answer}, transfer);
+            } catch (e){
+                console.error(e);  // with its stack, for the developer tools; the page shows its message
+                self.postMessage({type: "error", seq, message: String(e && e.message || e)});
+            }
+            continue;
+        }
+        const { seq, edits, source } = waitingPatch;
+        waitingPatch = null;
         try {
-            const { answer, transfer } = answerFor(edits);
-            self.postMessage({type: "result", seq, ...answer}, transfer);
+            const { answer, transfer } = patchFor(edits, source);
+            self.postMessage({type: "patch", seq, ...answer}, transfer);
         } catch (e){
-            console.error(e);  // with its stack, for the developer tools; the page shows its message
-            self.postMessage({type: "error", seq, message: String(e && e.message || e)});
+            console.error(e);
+            self.postMessage({type: "patch", seq, error: String(e && e.message || e)});
         }
     }
     working = false;
+}
+
+// Clone Patch's source on the model after the edits given (those before its own): {count (its triangles), tooMany,
+// plane (patchPlane's), pieces: [{piece, positions, uvs, indices}] (its triangles where they are, each piece's to draw
+// with that piece's texture), or count 0 when it takes nothing}
+function patchFor(edits, source){
+    const { surface, pieces } = model;
+    const result = model.preview(edits);
+    const selection = patchSelection(surface, result.positions, result.kept, source);
+    if (!selection) return {answer: {count: 0}, transfer: []};
+    const count = selection.faces.length;
+    if (count > MAX_PATCH_TRIANGLES) return {answer: {count, tooMany: MAX_PATCH_TRIANGLES}, transfer: []};
+    const plane = patchPlane(surface, result.positions, selection, source);
+    const positions = new Float64Array(count * 9), p = result.positions, faces = surface.faces;
+    selection.faces.forEach((f, t) => {
+        for (let k = 0; k < 3; k++) for (let i = 0; i < 3; i++) positions[9 * t + 3 * k + i] = p[3 * faces[3 * f + k] + i];
+    });
+    const drawn = copyPieces(pieces, surface, [{faces: selection.faces, positions, kept: new Uint8Array(count).fill(1)}]);
+    const transfer = [];
+    for (const piece of drawn){
+        transfer.push(piece.positions.buffer, piece.indices.buffer);
+        if (piece.uvs) transfer.push(piece.uvs.buffer);
+    }
+    return {answer: {count, plane, pieces: drawn}, transfer};
 }
 
 // A canvas holding piece k's texture, to read parts of
@@ -180,6 +225,18 @@ function answerFor(edits){
         return index;
     });
     lap("indices");
+    // Clone Patch's copies, each piece's that has any, sent again only when they changed (null: as before)
+    const drawnCopies = copyPieces(pieces, surface, result.copies);
+    const copiesSignature = drawnCopies.map(c => c.piece + ":" + listHash(new Int32Array(c.positions.buffer))).join(";");
+    let copies = null;
+    if (copiesSignature !== model.sentCopies){
+        model.sentCopies = copiesSignature;
+        copies = drawnCopies;
+        for (const c of copies){
+            transfer.push(c.positions.buffer, c.indices.buffer);
+            if (c.uvs) transfer.push(c.uvs.buffer);
+        }
+    }
     // The pieces' corners where the edits put them, when any moved (or moved before: back where they were)
     let corners = null;
     if (result.moved || model.moved){
@@ -239,9 +296,9 @@ function answerFor(edits){
     const positions = corners ? Float64Array.from(result.positions) : null;
     if (positions) transfer.push(positions.buffer);
     return {
-        answer: {indices, corners, fills, clones, kept, positions, timing,
+        answer: {indices, corners, fills, clones, copies, kept, positions, timing,
             counts: {removed: result.removed, floating: result.floating, flattened: result.flattened, moved: result.moved, cloned: result.cloned,
-                filled: result.fills.length, added: result.added}},
+                filled: result.fills.length, added: result.added, copied: result.copied}},
         transfer,
     };
 }

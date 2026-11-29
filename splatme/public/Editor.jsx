@@ -16,7 +16,7 @@ const POLL = 2000;  // ms between looks at an Apply Edits that runs
 const TRAINING_POLL = 10000;  // ms between looks at a training that keeps Apply disabled
 const FIELD_NAMES = {center: "Centre", size: "Size", turn: "Turn"};
 const AXES = ["X", "Y", "Z"];
-const ICONS = {paint: "fa-paint-brush", box: "fa-cube", polygon: "fa-draw-polygon", lasso: "fa-pencil-alt", brush: "fa-paint-brush", floaters: "fa-broom", colour: "fa-palette", floating: "fa-broom", holes: "fa-fill-drip", straighten: "fa-ruler-horizontal"};
+const ICONS = {clonepatch: "fa-clone", paint: "fa-paint-brush", box: "fa-cube", polygon: "fa-draw-polygon", lasso: "fa-pencil-alt", brush: "fa-paint-brush", floaters: "fa-broom", colour: "fa-palette", floating: "fa-broom", holes: "fa-fill-drip", straighten: "fa-ruler-horizontal"};
 const SHAPES = ["box", "polygon", "lasso", "brush"];
 // Remove Floating Pieces: the pieces of surface under this many triangles go
 const FLOATING_SIZES = [[100, "Small"], [1000, "Medium"], [10000, "Large"]];
@@ -41,6 +41,17 @@ const REPAIRS = [
     ["move", "Move", "arrows-alt", "A box that raises, shifts or stretches what it covers, a step at a time"],
     ["straighten", "Straighten", "ruler-horizontal", "Click points along a broken edge on the model, end to end: it is made straight between its ends"],
     ["object", "Remove Object", "eraser", "Paint over an object to remove it down to the surface it stands on, or outline it with Lasso or Polygon"],
+    ["clonepatch", "Clone Patch", "clone", "Outline a good patch of the model, then place copies of it, shape and texture, over holes or over what to replace"],
+];
+// Clone Patch's source shapes and what each asks; its copies' modes and what each does
+const PATCH_SHAPES = [
+    ["rectangle", "Rectangle", "fa-vector-square", "Drag across the good patch to outline it."],
+    ["circle", "Circle", "fa-circle", "Drag from the middle of the good patch outward."],
+    ["polygon", "Polygon", "fa-draw-polygon", "Click the corners round the good patch; double-click a corner, or Finish, to close it. Backspace takes back the last corner."],
+];
+const PATCH_MODES = [
+    ["fill", "Fill", "A copy fills the holes under it; the surface under the rest of it keeps its shape and takes its texture."],
+    ["replace", "Replace", "A copy takes the place of what is under it, shape and all: for an object, a piece of roof or a wall."],
 ];
 // The surface brush's modes (the 3D model's Brush): [mode, label, its edit's op, what it does]
 const PAINT_MODES = [
@@ -243,6 +254,13 @@ class EditorPanel extends React.Component {
                 },
                 onPaintRadius: radius => this.setState({painting: this.state.painting && {...this.state.painting, radius}}),
                 onPaintEnd: () => this.setState({painting: null}),
+                onPatchPhase: phase => this.setPatching({phase, ...(phase === "draw" ? {count: null, corners: 0} : {})}),
+                onPatchDepth: depth => this.setPatching({depth}),
+                onPatchSource: ({count, tooMany}) => this.setPatching({count, tooMany}),
+                onPatchCorners: corners => this.setPatching({corners}),
+                onPatchTurn: (turn, raise) => this.setPatching({turn, raise}),
+                onPatchCopies: this.handlePatchCopies,
+                onPatchEnd: () => this._mounted && this.setState({patching: null}),
                 snap: this.snapPick,
                 // From the state as React will have it: startMeasure tells the first while measure's own change waits
                 onMeasurePoints: points => this._mounted && this.setState(state => ({measuring: state.measuring && {...state.measuring, points}})),
@@ -329,8 +347,9 @@ class EditorPanel extends React.Component {
 
     // The tool in use: "lasso", "brush", "polygon", "line", "measure" or null
     activeTool(){
-        const { lassoing, brushing, drawing, lining, painting, measuring } = this.state;
-        return lassoing ? "lasso" : brushing || painting ? "brush" : drawing !== null ? "polygon" : lining ? "line" : measuring ? "measure" : null;
+        const { lassoing, brushing, drawing, lining, painting, measuring, patching } = this.state;
+        return lassoing ? "lasso" : brushing || painting ? "brush" : drawing !== null ? "polygon" : lining ? "line" : measuring ? "measure" :
+            patching ? "patch" : null;
     }
 
     // A Measure button: ends the tool in use; starts measuring kind unless it was the measurement being clicked
@@ -475,7 +494,8 @@ class EditorPanel extends React.Component {
         this.viewer.cancelLine();
         this.viewer.endPaint();
         this.viewer.cancelMeasure();
-        this.setState({lassoing: false, brushing: false, drawing: null, lining: false, painting: null, measuring: null});
+        this.viewer.endPatch(false);
+        this.setState({lassoing: false, brushing: false, drawing: null, lining: false, painting: null, measuring: null, patching: null});
     }
 
     // A tool's button: ends the tool in use; starts it unless it was the one in use
@@ -687,6 +707,11 @@ class EditorPanel extends React.Component {
             this.startPainting(op);
             return;
         }
+        if (op === "clonepatch"){
+            if (this.state.patching) this.endTool();
+            else this.startPatching(-1);
+            return;
+        }
         this.endTool();
         const { edits, loaded, info } = this.state;
         if (!loaded || !info.can_edit || edits.length >= MAX_EDITS) return;
@@ -696,6 +721,53 @@ class EditorPanel extends React.Component {
         }
         this.change([...edits, {...newBox(loaded.frame), op}], edits.length);
     }
+
+    // Clone Patch: its source drawn, its depth set, then copies placed, each one Undo; index: an edit to place more
+    // copies of (-1: a new one, made with its first copy)
+    startPatching(index){
+        this.endTool();
+        const { edits, loaded, info } = this.state;
+        if (!this.viewer || !loaded || !info.can_edit) return;
+        const edit = index >= 0 ? edits[index] : null;
+        if (!edit && edits.length >= MAX_EDITS) return;
+        const last = this.lastPatch || {shape: "rectangle", depth: 0.3, mode: "fill"};
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+        this.setState({selected: -1, patching: {phase: edit ? "place" : "draw", shape: edit ? edit.source.shape : last.shape,
+            depth: edit ? edit.source.depth : last.depth, mode: last.mode, turn: 0, raise: 0, count: null, tooMany: 0, corners: 0, index,
+            copies: edit ? edit.copies.length : 0, full: false}});
+        this.viewer.setEdits(edits, -1);
+        this.viewer.startPatch({shape: last.shape, depth: last.depth, mode: last.mode, edit, index});
+    }
+    setPatching(changes){
+        if (!this.state.patching) return;
+        // From the state as React has it after any change still pending (two calls in one event must both count)
+        this.setState(state => {
+            if (!state.patching) return null;
+            const patching = {...state.patching, ...changes};
+            this.lastPatch = {shape: patching.shape, depth: patching.depth, mode: patching.mode};
+            return {patching};
+        });
+    }
+    handlePatchCopies = (source, copies, full) => {
+        const patching = this.state.patching;
+        if (!patching) return;
+        if (full){
+            this.setPatching({full: true});
+            return;
+        }
+        const edit = {type: "clonepatch", source, copies};
+        const { edits } = this.state;
+        if (patching.index < 0 || patching.index >= edits.length){
+            if (edits.length >= MAX_EDITS) return;
+            this.setPatching({index: edits.length, copies: copies.length});
+            this.change([...edits, edit], -1);
+        } else {
+            const next = edits.slice();
+            next[patching.index] = edit;
+            this.setPatching({copies: copies.length});
+            this.change(next, -1);
+        }
+    };
 
     drawPolygon = object => {
         if (!this.canStart("polygon")) return;
@@ -740,6 +812,7 @@ class EditorPanel extends React.Component {
     step(taken){
         if (!taken) return;
         this.endLineFor();
+        if (this.state.patching) this.endTool();  // its copies were those before the step
         const { edits, history } = taken;
         const selected = this.state.selected < edits.length ? this.state.selected : -1;
         this.freshBrush = true;
@@ -889,6 +962,52 @@ class EditorPanel extends React.Component {
 
     // Move's or Smooth's settings, each with - and + to change it a step at a time (each step one Undo)
     // While the surface brush is on: its modes, what the mode does, its size (and Raise's step), and Done
+    renderPatching(){
+        const { phase, shape, depth, mode, turn, raise, count, tooMany, corners, copies, full } = this.state.patching;
+        const depthText = depth < 1 ? Math.round(depth * 100) + " cm" : (Math.round(depth * 100) / 100) + " m";
+        return (
+            <div className="alert alert-info splatme-editor-drawing splatme-editor-patch">
+                {phase === "place" ?
+                    <div>
+                        <div className="btn-group btn-group-sm splatme-editor-brush-mode" role="group" aria-label={_("What a copy does")}>
+                            {PATCH_MODES.map(([m, label]) =>
+                                <button key={m} type="button" className={"btn " + (mode === m ? "btn-primary" : "btn-default")} aria-pressed={mode === m}
+                                        onClick={() => { this.setPatching({mode: m}); this.viewer.setPatchMode(m); }}>{_(label)}</button>)}
+                        </div>
+                        <p>{_(PATCH_MODES.find(([m]) => m === mode)[2])}</p>
+                        <p>{_("Move the pointer over the model: the copy follows it. Click to place it; the wheel turns it, Up and Down raise and lower it. Drag turns the view, right-drag moves it, Shift+wheel zooms.")}</p>
+                        <p className="splatme-editor-patch-state">{_("Turn")}: {turn}°, {_("Height")}: {raise >= 0 ? "+" : ""}{Math.round(raise * 100)} cm. {copies === 1 ? _("1 copy placed.") : copies + " " + _("copies placed.")}</p>
+                        {full ? <p className="text-warning">{_("An edit holds at most 50 copies: press Done, then start another.")}</p> : ""}
+                    </div> :
+                    <div>
+                        <div className="btn-group btn-group-sm splatme-editor-brush-mode" role="group" aria-label={_("The shape of the good patch")}>
+                            {PATCH_SHAPES.map(([s, label, icon]) =>
+                                <button key={s} type="button" className={"btn " + (shape === s ? "btn-primary" : "btn-default")} aria-pressed={shape === s}
+                                        onClick={() => { this.setPatching({shape: s, phase: "draw", count: null}); this.viewer.setPatchShape(s); }}>
+                                    <i className={"fa " + icon + " fa-fw"}></i> {_(label)}
+                                </button>)}
+                        </div>
+                        <p>{phase === "draw" ? _(PATCH_SHAPES.find(([s]) => s === shape)[3]) + " " + _("The view holds still while you outline it.") :
+                            _("What is lit is copied. Drag the arrows beside the outline up or down, or turn the wheel, to reach deeper behind the surface (an object down to the ground under it) or less deep.")}</p>
+                        {phase === "depth" ?
+                            <p className="splatme-editor-patch-state">
+                                {_("Depth")}: {depthText}. {count === null ? _("Finding what it takes…") : tooMany ? _("It takes more than") + " " + tooMany.toLocaleString("en-US") + " " + _("triangles: outline less, or make it less deep.") :
+                                    count === 0 ? _("It takes nothing: outline part of the model.") : count.toLocaleString("en-US") + " " + _("triangles.")}
+                            </p> : ""}
+                    </div>}
+                <div className="splatme-editor-drawing-actions">
+                    {phase === "draw" && shape === "polygon" ?
+                        <button type="button" className="btn btn-sm btn-primary" disabled={corners < 3} onClick={() => this.viewer.finishPatchPolygon()}>{_("Finish")}</button> : null}
+                    {phase === "depth" ?
+                        <button type="button" className="btn btn-sm btn-primary" disabled={!count || !!tooMany} onClick={() => this.viewer.placePatch()}>{_("Place Copies")}</button> : null}
+                    {phase === "depth" ?
+                        <button type="button" className="btn btn-sm btn-default" onClick={() => { this.setPatching({phase: "draw", count: null}); this.viewer.setPatchShape(shape); }}>{_("Outline Again")}</button> : null}
+                    <button type="button" className={"btn btn-sm " + (phase === "place" ? "btn-primary" : "btn-default")} onClick={() => this.endTool()}>{phase === "place" ? _("Done") : _("Cancel")}</button>
+                </div>
+            </div>
+        );
+    }
+
     renderPainting(){
         const { mode, radius, step, source } = this.state.painting;
         const help = PAINT_MODES.find(([m]) => m === mode)[3];
@@ -1046,6 +1165,13 @@ class EditorPanel extends React.Component {
                             edit.type === "colour" ? <span className="splatme-editor-item-note">{colourText(edit)}</span> :
                             edit.type === "straighten" ? <span className="splatme-editor-item-note">{_("Makes its traced line straight between its ends")}</span> :
                             edit.type === "paint" ? <span className="splatme-editor-item-note">{_(PAINT_NOTES[edit.op === "raise" && edit.amount < 0 ? "lower" : edit.op])}</span> :
+                            edit.type === "clonepatch" ?
+                                <span className="splatme-editor-item-note">
+                                    {_("Copies its outlined patch")}{" "}
+                                    {info.can_edit ? <button type="button" className="btn btn-xs btn-default" onClick={() => this.startPatching(i)}>
+                                        <i className="fa fa-clone fa-fw"></i> {_("Place More Copies")}
+                                    </button> : null}
+                                </span> :
                             edit.type === "floating" ?
                                 <SizeField value={edit.size} sizes={FLOATING_SIZES} max={MAX_FLOATING} unit="triangles" bound="under"
                                            label={_("Pieces under this many triangles are removed")} disabled={!info.can_edit}
@@ -1172,7 +1298,7 @@ class EditorPanel extends React.Component {
                 {this.isModel() ?
                     <div className="splatme-editor-tools splatme-editor-repairs" role="group" aria-label={_("Repair")}>
                         {REPAIRS.map(([op, label, icon, title]) =>
-                            <button key={op} type="button" className={"btn btn-sm " + ((op === "straighten" && this.state.lining && this.lineIndex < 0) || (this.state.painting && this.state.painting.mode === op) ? "btn-primary active" : "btn-default")}
+                            <button key={op} type="button" className={"btn btn-sm " + ((op === "straighten" && this.state.lining && this.lineIndex < 0) || (this.state.painting && this.state.painting.mode === op) || (op === "clonepatch" && this.state.patching) ? "btn-primary active" : "btn-default")}
                                     disabled={busy} onClick={() => this.addRepair(op)} title={_(title)}>
                                 <i className={"fa fa-" + icon + " fa-fw"}></i> {_(label)}
                             </button>)}
@@ -1194,6 +1320,7 @@ class EditorPanel extends React.Component {
                         </div>
                     </div> : ""}
                 {this.state.painting ? this.renderPainting() : ""}
+                {this.state.patching ? this.renderPatching() : ""}
                 {brushing ?
                     <div className="alert alert-info splatme-editor-drawing">
                         <div className="btn-group btn-group-sm splatme-editor-brush-mode" role="group" aria-label={_("What the brush does")}>
@@ -1371,7 +1498,8 @@ class EditorPanel extends React.Component {
         const flattened = result && result.moved ? "; " + result.moved.toLocaleString("en-US") + " " + (result.moved === 1 ? _("point moved") : _("points moved")) : "";
         const cloned = result && result.cloned ? "; " + result.cloned.toLocaleString("en-US") + " " + (result.cloned === 1 ? _("triangle retextured") : _("triangles retextured")) : "";
         const filled = result && result.filled ? "; " + result.filled.toLocaleString("en-US") + " " + (result.filled === 1 ? _("hole filled") : _("holes filled")) : "";
-        const line = loaded.triangles.toLocaleString("en-US") + " " + _("triangles") + removed + flattened + filled + cloned + ".";
+        const copied = result && result.copied ? "; " + result.copied.toLocaleString("en-US") + " " + (result.copied === 1 ? _("triangle copied") : _("triangles copied")) : "";
+        const line = loaded.triangles.toLocaleString("en-US") + " " + _("triangles") + removed + flattened + filled + cloned + copied + ".";
         if (this.state.modelBusy) return <span>{line} <i className="fa fa-circle-notch fa-spin fa-fw"></i> {_("Showing the edits…")}</span>;
         if (this.state.modelError){
             return <span className="text-danger">{_("The edits could not be shown:")} {this.state.modelError} {_("The view shows them as they were before.")}</span>;

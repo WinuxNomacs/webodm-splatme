@@ -1572,18 +1572,25 @@ export function patchPlane(surface, positions, selection, source){
 // meets the copy's own), raised along its normal. base: where on the source's plane the copy's place is (its face's
 // point for Fill, at its bottom for Replace, so an object stands on the surface where it goes)
 export function copyTransform(plane, copy){
+    const m = copyMatrix(plane, copy);
+    return (x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
+}
+// copyTransform as a 4 by 4 matrix (16 numbers, column-major, as three.js's Matrix4 takes them), for the view to move
+// a copy's preview with
+export function copyMatrix(plane, copy){
     const normal = unit(copy.normal), frame = planeFrame(normal);
     const turn = (copy.turn || 0) * Math.PI / 180, cs = Math.cos(turn), sn = Math.sin(turn);
     const base = copy.mode === "replace" ? plane.point.map((x, i) => x + plane.bottom * plane.normal[i]) : plane.point;
+    // A source direction d goes to (cs s1 - sn s2) u' + (sn s1 + cs s2) v' + h n', with s1, s2, h its parts along
+    // the source's u, v and normal: the matrix's columns are where the axes x, y and z go
+    const column = axis => [0, 1, 2].map(i => {
+        const s1 = plane.u[axis], s2 = plane.v[axis], h = plane.normal[axis];
+        return (cs * s1 - sn * s2) * frame.u[i] + (sn * s1 + cs * s2) * frame.v[i] + h * normal[i];
+    });
+    const cx = column(0), cy = column(1), cz = column(2);
     const raise = copy.raise || 0;
-    return (x, y, z) => {
-        const d = [x - base[0], y - base[1], z - base[2]];
-        const s1 = d[0] * plane.u[0] + d[1] * plane.u[1] + d[2] * plane.u[2];
-        const s2 = d[0] * plane.v[0] + d[1] * plane.v[1] + d[2] * plane.v[2];
-        const h = d[0] * plane.normal[0] + d[1] * plane.normal[1] + d[2] * plane.normal[2] + raise;
-        const a = cs * s1 - sn * s2, b = sn * s1 + cs * s2;
-        return [0, 1, 2].map(i => copy.at[i] + a * frame.u[i] + b * frame.v[i] + h * normal[i]);
-    };
+    const t = [0, 1, 2].map(i => copy.at[i] + raise * normal[i] - (cx[i] * base[0] + cy[i] * base[1] + cz[i] * base[2]));
+    return [cx[0], cx[1], cx[2], 0, cy[0], cy[1], cy[2], 0, cz[0], cz[1], cz[2], 0, t[0], t[1], t[2], 1];
 }
 
 // A copy's footprint on its plane: the cells (PATCH_CELL) its triangles cover, seen along its normal, and its
