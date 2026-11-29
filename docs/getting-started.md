@@ -8,7 +8,7 @@ with a terminal on WebODM's machine, and on the GPU machine if that is another o
 
 ### 1. Check What You Need
 
-- **WebODM 4.0.1 or later, running in Docker** (with `./webodm.sh`). SplatMe is tested on WebODM's latest release: if
+- **WebODM 4.0.0 or later, running in Docker** (with `./webodm.sh`). SplatMe is tested on WebODM's latest release: if
   something goes wrong, update WebODM and SplatMe to their latest releases first.
 - **A machine with an NVIDIA GPU** (GTX 16 or RTX 20 to RTX 50 series): WebODM's machine or another one. It needs
   the GPU's driver, Docker with Docker Compose v2, and the
@@ -58,8 +58,8 @@ Until this restart, SplatMe's pages fail now and then and tasks are not trained 
 
 ### 4. Install the Splat Node
 
-The splat node is the container that trains, on the GPU machine. Open **Administration → SplatMe**: with no node
-set yet, **Set Up a Splat Node** shows the commands, each with a **Copy** button. Choose the tab that fits:
+The splat node is the container that trains, on the GPU machine. Open **Administration → SplatMe** (also **SplatMe → Node
+Settings**, the only way to it before WebODM 4.1.0): with no node set yet, **Set Up a Splat Node** shows the commands, each with a **Copy** button. Choose the tab that fits:
 
 === "On WebODM's Machine"
 

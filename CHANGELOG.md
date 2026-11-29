@@ -3,6 +3,14 @@
 The plugin's versions (`splatme/manifest.json`). The splat node has its own version (`node/splatnode.py`), named
 where a release needs a newer one.
 
+## Unreleased
+
+Works on WebODM 4.0.0 and later again (0.5.0 asked for 4.0.1, which nothing in it needed), and tested on 4.1.0.
+
+- SplatMe's admin page is also **SplatMe → Node Settings**, for staff, and on WebODM 4.1.0 and later WebODM itself
+  lists it under Administration and gives SplatMe's row in **Administration → Plugins** a settings button. SplatMe
+  no longer adds its item to Administration's menu itself.
+
 ## 0.5.0 (2026-11-27)
 
 LichtFeld Studio as a second trainer, and several splat nodes at once: install an OpenSplat and a LichtFeld Studio

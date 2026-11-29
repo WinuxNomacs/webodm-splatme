@@ -12,7 +12,7 @@ it short; edit in place.
 - **Official plugin rules only**: the guide (https://docs.webodm.org/plugin-development-guide, also
   `ignored/WebODM-Docs`) and `ignored/WebODM-Plugins/guidance/index.md`:
   - Extension points are only those of `app/plugins/plugin_base.py` (`include_js_files`, `include_css_files`,
-    `build_jsx_components`, `main_menu`, `app_mount_points`, `api_mount_points`, data stores,
+    `build_jsx_components`, `main_menu`, `admin_menu` and `settings_button_url` (4.1.0 and later), `app_mount_points`, `api_mount_points`, data stores,
     `get_dynamic_script`), the signals of `app/plugins/signals.py` and the `PluginsAPI` hooks in
     `app/static/app/js/classes/plugins/` (`App.ready`, `Dashboard.*`, `Map.*`, `ModelView.addActionButton`,
     `SharePopup.addLinkControl`, `Workers.*`). No Django models or migrations (data goes in the plugin's data
@@ -25,9 +25,8 @@ it short; edit in place.
     async work through `run_function_async` (`app/plugins/worker.py`).
   - The manifest says `"experimental": true` until the user decides otherwise; licence AGPL-3.0.
   - The guide's "no tests unless asked" does not apply: the user's rules ask for tests.
-- **WebODM 4.0.1, Docker installs** (Python 3.14, Django 5.2, DRF 3.18): `webodmMinVersion` is 4.0.1 and Ruff
-  targets py314. SplatMe supports WebODM 4.0.0 and later (the user, 2026-11-28; 0.5.0 says 4.0.1, to be lowered with
-  the next release). `webodmMinVersion` is raised only when SplatMe's code needs a newer WebODM than 4.0.0, and stays
+- **WebODM 4.0.0 and later, Docker installs** (Python 3.14, Django 5.2, DRF 3.18): `webodmMinVersion` is 4.0.0 and
+  Ruff targets py314. SplatMe supports WebODM 4.0.0 and later (the user, 2026-11-28; 0.5.0 said 4.0.1). `webodmMinVersion` is raised only when SplatMe's code needs a newer WebODM than 4.0.0, and stays
   there until code needs more; otherwise SplatMe is taken to work on any 4.x. Development and each release are tested
   on WebODM's latest 4.x release (the dev stack's pin). A user with a problem is asked to update WebODM and SplatMe
   to their latest releases first (the user's rule, 2026-11-28). 0.5.0's 4.0.1 came from a misreading of this rule,
@@ -55,7 +54,7 @@ it short; edit in place.
   (Change), `OptionsFields.jsx` (with `StagesTable.jsx` and `ImageSizeTable.jsx`), `LogDialog.jsx`, `Dialog.jsx` and `api.js`; and `NewTask.jsx`, New Task With
   Splats: `SplatMePanel.jsx` above WebODM's own `NewTaskPanel` (imported from WebODM, as webodm-dji-thermal
   does), then `taskUpload.js`, the upload through WebODM's task API), `templates/settings.html`
-  (SplatMe → Settings) and `templates/admin.html` (its page under Administration, whose item `main.js` adds),
+  (SplatMe → Settings) and `templates/admin.html` (its page under Administration, through `admin_menu()` and `settings_button_url()` from WebODM 4.1.0, and SplatMe → Node Settings on every 4.x, which `main.js` takes out of the page for non-staff),
   both from `node.html` and `options.html` (plain script), and `templates/editor.html` (Edit Splats, from Edit on
   a task's row: `public/Editor.jsx`, the panel, and `public/editor/viewer.js`, the 3D view, a plain ES module
   loaded through the page's import map (which versions its own modules' URLs: plugin.py's `editor_modules`) with three.js and Spark vendored in `public/vendor` (its README has their
@@ -126,12 +125,12 @@ it short; edit in place.
 
 ## Dev environment
 
-- `ignored/WebODM` is a checkout of https://github.com/WebODM/WebODM (ignored by git) at tag `v4.0.1`, the commit
+- `ignored/WebODM` is a checkout of https://github.com/WebODM/WebODM (ignored by git) at tag `v4.1.0`, the commit
   the pinned image was built from. The dev server runs that checkout, so a branch checked out there (a PR to
   WebODM) is live. `ignored/WebODM-3.3.2` is the same at `v3.3.2` (for reference; nothing runs it),
   `ignored/WebODM-Docs` is https://github.com/WebODM/Docs and `ignored/WebODM-Plugins`
   https://github.com/WebODM/WebODM-Plugins (the directory, its guidance and other plugins' source).
-- `dev/webodm.sh up | down | logs [service] | ps` runs WebODM 4.0.1 in dev mode with `splatme/` mounted as
+- `dev/webodm.sh up | down | logs [service] | ps` runs WebODM 4.1.0 in dev mode with `splatme/` mounted as
   `/webodm/coreplugins/splatme`, on http://localhost:8008, containers `sm-webapp`, `sm-worker`, `sm-db`,
   `sm-broker`, `sm-node-odx-1`, project and volumes `webodm-splatme`, so it runs beside other WebODMs. The images
   are pinned by digest in `dev/webodm.sh`. The processing node uses the GPU when the machine has one Docker can
