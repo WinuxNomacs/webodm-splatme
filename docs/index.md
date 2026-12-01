@@ -24,7 +24,7 @@ and ideas go in the repository's [issues](https://github.com/WinuxNomacs/webodm-
   native Windows app is not supported. On an older WebODM, **Load Plugin (.zip)** says SplatMe was installed but
   WebODM then does not show it (and refuses it as already there): update WebODM first.
 - **An NVIDIA GPU that Docker can use**, for the training container (the "splat node"), on WebODM's machine or
-  another one: GTX 16 or RTX 20 to RTX 50 series, its driver, Docker with Docker Compose v2, and the
+  another one: GTX 10, GTX 16 or RTX 20 to RTX 50 series, its driver, Docker with Docker Compose v2, and the
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
 
 ## Where to Go Next

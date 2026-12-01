@@ -10,7 +10,7 @@ with a terminal on WebODM's machine, and on the GPU machine if that is another o
 
 - **WebODM 4.0.0 or later, running in Docker** (with `./webodm.sh`). SplatMe is tested on WebODM's latest release: if
   something goes wrong, update WebODM and SplatMe to their latest releases first.
-- **A machine with an NVIDIA GPU** (GTX 16 or RTX 20 to RTX 50 series): WebODM's machine or another one. It needs
+- **A machine with an NVIDIA GPU** (GTX 10, GTX 16 or RTX 20 to RTX 50 series): WebODM's machine or another one. It needs
   the GPU's driver, Docker with Docker Compose v2, and the
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
   To check that a container can use the GPU before downloading anything large, run on that machine:
@@ -107,7 +107,8 @@ A failed install is undone, so it can be run again once the problem it names is 
 
 The node trains with [OpenSplat](https://github.com/WebODM/OpenSplat). `--trainer lichtfeld` installs one with
 [LichtFeld Studio](https://github.com/MrNeRF/LichtFeld-Studio) instead (a 1.4 GB image), and `--name` installs a
-second node beside the first: [Trainers](splat-node.md#trainers).
+second node beside the first: [Trainers](splat-node.md#trainers). On a GTX 10 series GPU the install picks the
+[legacy node](splat-node.md#older-gpus-gtx-10-series) by itself.
 
 **You should see**, on **Administration → SplatMe**, the node under its trainer's name ("OpenSplat") in a green
 box: "The splat node is ready.", its address, your GPU and its memory, the trainer and the node's version, and

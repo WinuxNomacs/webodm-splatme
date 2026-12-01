@@ -1,0 +1,11 @@
+# The legacy splat node's build arguments for node/Dockerfile (GTX 10 series and other GPUs before Turing): CUDA 12.6
+# and libtorch 2.7.1 for CUDA 12.6, whose builds still hold Pascal's code (sm_60, which runs on a GTX 10's 6.1;
+# PyTorch's CUDA 12.8 builds dropped it). The release workflow builds splatme-node-legacy from these lines; locally:
+#   docker build $(grep -v '^#' node/legacy.args | sed 's/^/--build-arg /') -t splatme-node-legacy:dev node
+# One KEY=VALUE a line, no spaces or quotes. A change here changes the image: raise VERSION in node/splatnode.py.
+VARIANT=legacy
+DEVEL_IMAGE=nvidia/cuda:12.6.3-devel-ubuntu24.04@sha256:392c0df7b577ecae17a17f6ba7f2009c217bb4422f8431c053ae9af61a8c148a
+BASE_IMAGE=nvidia/cuda:12.6.3-base-ubuntu24.04@sha256:c87e78933f4c16e3272123bf2f75537306596d0fbaa395a29696a22786e5ee0e
+LIBTORCH_URL=https://download.pytorch.org/libtorch/cu126/libtorch-cxx11-abi-shared-with-deps-2.7.1%2Bcu126.zip
+LIBTORCH_SHA256=4a7ffb0c0f6c3b02fb14e7790143dfb2fbb2973c41f107357da57bcddd196077
+CUDA_ARCHS=60;61;70

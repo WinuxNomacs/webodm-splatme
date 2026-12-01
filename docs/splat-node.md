@@ -16,7 +16,7 @@ needs about 27 GB of disk).
 ## Trainers
 
 A node runs one trainer, chosen at install: `splatnode.sh install --trainer opensplat` (the default) or
-`--trainer lichtfeld`. `status` names it, and `upgrade` keeps it; to change it, uninstall the node, then install
+`--trainer lichtfeld` (`--trainer opensplat-legacy` is OpenSplat for [older GPUs](#older-gpus-gtx-10-series)). `status` names it, and `upgrade` keeps it; to change it, uninstall the node, then install
 it again with the other, or install the other beside it.
 
 **Both trainers on one machine**: `--name <name>` installs a node of its own beside the first, for example
@@ -30,10 +30,25 @@ trainings at once may run out of its memory.
 | Trainer | Image (tagged with the node's version and `latest`) | On disk |
 | --- | --- | --- |
 | [OpenSplat](https://github.com/WebODM/OpenSplat) 1.2.2 | `ghcr.io/winuxnomacs/splatme-node` | 10.4 GB (a 4 GB download) |
+| OpenSplat 1.2.2 for older GPUs | `ghcr.io/winuxnomacs/splatme-node-legacy` | 8.0 GB |
 | [LichtFeld Studio](https://github.com/MrNeRF/LichtFeld-Studio) v0.5.4.3 | `ghcr.io/winuxnomacs/splatme-node-lichtfeld` | 1.4 GB |
 
 LichtFeld Studio's first training on a GPU starts about 2 minutes late: it builds its GPU code for that GPU, then keeps it in the node's volume for the next ones.
 [How It Works](how-it-works.md) describes how each trainer trains.
+
+### Older GPUs (GTX 10 Series)
+
+The nodes above run on GTX 16 and RTX 20 to RTX 50 series GPUs (compute capability 7.5 and later). For a GTX 10
+series GPU (Pascal, 6.1; also 6.0 and Volta's 7.0), the install picks the legacy node by itself: the same OpenSplat,
+built with CUDA 12.6 and the libtorch made for it, as PyTorch's CUDA 12.8 builds no longer run on these GPUs.
+`--trainer opensplat-legacy` asks for it; the install refuses it on a newer GPU, and refuses the other two on an
+older one, before downloading anything. SplatMe and `status` show its trainer as "OpenSplat 1.2.2 (legacy GPUs)".
+
+- OpenSplat only: LichtFeld Studio needs a GTX 16, RTX 20 or newer GPU.
+- These GPUs are slower, and a GTX 1060 has 6 GB or less: lower the Image Size or Max Gaussians when a training
+  runs out of memory.
+- Needs an NVIDIA driver that runs CUDA 12.6 (560 or later).
+- A training that fails with "This node's image does not run on this GPU" names the node to install instead.
 
 ## Jobs
 
@@ -51,7 +66,7 @@ Its API ([node/splatnode.py](https://github.com/WinuxNomacs/webodm-splatme/blob/
 | Request | Does |
 |---|---|
 | `GET /health` | Whether the node works (no token needed): 503 when its worker has stopped |
-| `GET /info` | The node, its trainer (`trainer`, its version; `trainer_kind`, `opensplat` or `lichtfeld`; `supports`, whether it takes `masks` and can `continue` a model; `continue_from`, the `properties` a model needs for it to continue it and the SH degrees it takes, `sh_degrees`: node 0.3.0), its GPU, its queue and the options a job accepts, each with its default and its `min` and `max`, its `choices`, or `"type": "bool"` |
+| `GET /info` | The node, its trainer (`trainer`, its version; `trainer_kind`, `opensplat` or `lichtfeld`; `supports`, whether it takes `masks` and can `continue` a model; `continue_from`, the `properties` a model needs for it to continue it and the SH degrees it takes, `sh_degrees`: node 0.3.0; `variant`, `legacy` for the [legacy node](#older-gpus-gtx-10-series): node 0.3.1), its GPU (with its `compute_cap`: node 0.3.1), its queue and the options a job accepts, each with its default and its `min` and `max`, its `choices`, or `"type": "bool"` |
 | `POST /jobs?steps=7000` | Starts a job; the body is a WebODM splats training zip. Options, those of the node's trainer only (another is refused): OpenSplat's `steps`, `max_gaussians`, `sh_degree`, `downscale`, `densify_until` (node 0.2.3: OpenSplat's `--densify-until`, at most `steps` - 3,000); LichtFeld Studio's `steps`, `max_gaussians`, `sh_degree`, `strategy` (`mrnf`, `mcmc` or `igs+`), `exposure_correction` (`true` or `false`). Masks in the zip (`masks/<image's name>.png`, black is ignored) are applied. A zip that also holds `resume.ply` (a splat model, written by either trainer) continues that model: `steps` is then the total, and `resume_steps` gives the model's steps (needed unless OpenSplat wrote it, whose model says them). OpenSplat continues another trainer's model rewritten in its own form (the same values); LichtFeld Studio reads either as it is, and trains the steps between. Either trains at the model's SH degree. A model the trainer can't continue (no splat properties, an SH degree it doesn't take, cut short) is refused with the reason. `ref=<name>` (up to 64 letters, digits, `-` or `_`) is kept with the job |
 | `GET /jobs`, `GET /jobs/<id>` | State (`queued`, `running`, `completed`, `failed`, `canceled`), progress, error, and once completed `trained_steps`, the steps its model was trained to (node 0.3.0); `GET /jobs?ref=<name>` lists the jobs with that ref |
 | `GET /jobs/<id>/log?offset=<bytes>` | The trainer's output from that byte on |

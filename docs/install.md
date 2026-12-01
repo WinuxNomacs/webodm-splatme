@@ -34,6 +34,7 @@ By a WebODM administrator, in this order:
     | `--standalone` | Listen on every address, for a WebODM on another machine |
     | `--port <port>` | The port (the first free one from 3100) |
     | `--trainer lichtfeld` | LichtFeld Studio instead of OpenSplat ([Trainers](splat-node.md#trainers)) |
+    | `--trainer opensplat-legacy` | OpenSplat for a GTX 10 series GPU, which the install picks by itself on one ([Older GPUs](splat-node.md#older-gpus-gtx-10-series)) |
     | `--name <name>` | A node of its own beside the first, for both trainers on one machine ([Trainers](splat-node.md#trainers)); every command takes it |
 
     `connect` adds a node installed before the plugin to SplatMe's settings, and moves a node to a reinstalled

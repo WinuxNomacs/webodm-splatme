@@ -1,0 +1,35 @@
+Using CUDA
+Reading 76203 points
+Preprocessing images 15/15
+CUDA error: no kernel image is available for execution on the device
+CUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.
+For debugging consider passing CUDA_LAUNCH_BLOCKING=1
+Compile with `TORCH_USE_CUDA_DSA` to enable device-side assertions.
+
+Exception raised from c10_cuda_check_implementation at /pytorch/c10/cuda/CUDAException.cpp:43 (most recent call first):
+frame #0: c10::Error::Error(c10::SourceLocation, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >) + 0xb0 (0x78b48666ede0 in /opt/libtorch/lib/libc10.so)
+frame #1: c10::detail::torchCheckFail(char const*, char const*, unsigned int, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&) + 0xfa (0x78b4865fc46e in /opt/libtorch/lib/libc10.so)
+frame #2: c10::cuda::c10_cuda_check_implementation(int, char const*, char const*, int, bool) + 0x3cc (0x78b4864cbf1c in /opt/libtorch/lib/libc10_cuda.so)
+frame #3: void at::native::gpu_kernel_impl_nocast<at::native::FillFunctor<float> >(at::TensorIteratorBase&, at::native::FillFunctor<float> const&) + 0x4f3 (0x78b40b9a2093 in /opt/libtorch/lib/libtorch_cuda.so)
+frame #4: void at::native::gpu_kernel_impl<at::native::FillFunctor<float> >(at::TensorIteratorBase&, at::native::FillFunctor<float> const&) + 0x2c5 (0x78b40b9a5255 in /opt/libtorch/lib/libtorch_cuda.so)
+frame #5: void at::native::gpu_kernel<at::native::FillFunctor<float> >(at::TensorIteratorBase&, at::native::FillFunctor<float> const&) + 0x35b (0x78b40b9a59bb in /opt/libtorch/lib/libtorch_cuda.so)
+frame #6: <unknown function> + 0x22ec152 (0x78b40b987152 in /opt/libtorch/lib/libtorch_cuda.so)
+frame #7: at::native::fill_kernel_cuda(at::TensorIterator&, c10::Scalar const&) + 0x34 (0x78b40b988e54 in /opt/libtorch/lib/libtorch_cuda.so)
+frame #8: <unknown function> + 0x2021f5f (0x78b46f9a0f5f in /opt/libtorch/lib/libtorch_cpu.so)
+frame #9: <unknown function> + 0x3f57783 (0x78b40d5f2783 in /opt/libtorch/lib/libtorch_cuda.so)
+frame #10: at::_ops::fill__Scalar::call(at::Tensor&, c10::Scalar const&) + 0x186 (0x78b4702a5646 in /opt/libtorch/lib/libtorch_cpu.so)
+frame #11: at::native::zero_(at::Tensor&) + 0xbf (0x78b46f9a16ff in /opt/libtorch/lib/libtorch_cpu.so)
+frame #12: <unknown function> + 0x3f5659b (0x78b40d5f159b in /opt/libtorch/lib/libtorch_cuda.so)
+frame #13: at::_ops::zero_::call(at::Tensor&) + 0x17b (0x78b47081d81b in /opt/libtorch/lib/libtorch_cpu.so)
+frame #14: at::native::zeros_symint(c10::ArrayRef<c10::SymInt>, std::optional<c10::ScalarType>, std::optional<c10::Layout>, std::optional<c10::Device>, std::optional<bool>) + 0x187 (0x78b46fcd5b07 in /opt/libtorch/lib/libtorch_cpu.so)
+frame #15: <unknown function> + 0x33fb269 (0x78b470d7a269 in /opt/libtorch/lib/libtorch_cpu.so)
+frame #16: at::_ops::zeros::redispatch(c10::DispatchKeySet, c10::ArrayRef<c10::SymInt>, std::optional<c10::ScalarType>, std::optional<c10::Layout>, std::optional<c10::Device>, std::optional<bool>) + 0xf6 (0x78b470247fd6 in /opt/libtorch/lib/libtorch_cpu.so)
+frame #17: <unknown function> + 0x30dcd49 (0x78b470a5bd49 in /opt/libtorch/lib/libtorch_cpu.so)
+frame #18: at::_ops::zeros::call(c10::ArrayRef<c10::SymInt>, std::optional<c10::ScalarType>, std::optional<c10::Layout>, std::optional<c10::Device>, std::optional<bool>) + 0x20e (0x78b4702c008e in /opt/libtorch/lib/libtorch_cpu.so)
+frame #19: <unknown function> + 0x626b5 (0x5f0c3b4726b5 in /opt/opensplat/opensplat)
+frame #20: <unknown function> + 0x62cc2 (0x5f0c3b472cc2 in /opt/opensplat/opensplat)
+frame #21: <unknown function> + 0x4a977 (0x5f0c3b45a977 in /opt/opensplat/opensplat)
+frame #22: <unknown function> + 0x2a1ca (0x78b4084cb1ca in /usr/lib/x86_64-linux-gnu/libc.so.6)
+frame #23: __libc_start_main + 0x8b (0x78b4084cb28b in /usr/lib/x86_64-linux-gnu/libc.so.6)
+frame #24: <unknown function> + 0x4de85 (0x5f0c3b45de85 in /opt/opensplat/opensplat)
+

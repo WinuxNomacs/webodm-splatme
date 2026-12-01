@@ -30,9 +30,9 @@ concurrency:
 jobs:
   plugin:
     name: The plugin's zip
-    # After both of the node's images are published and pullable without a login: the release's splatnode.sh
+    # After all of the node's images are published and pullable without a login: the release's splatnode.sh
     # (releases/latest) must not install an image not yet there. On a run by hand that publishes no image, after
-    # both are built
+    # all are built
     needs: [node, publish]
     if: ${{ !cancelled() && needs.node.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
     runs-on: ubuntu-24.04
@@ -72,7 +72,7 @@ jobs:
     permissions:
       packages: write  # to push the image
     strategy:
-      # One image failing does not cancel the other (its log stays whole); nothing is published unless both build
+      # One image failing does not cancel the others (their logs stay whole); nothing is published unless all build
       fail-fast: false
       matrix:
         include:
@@ -80,6 +80,15 @@ jobs:
             dockerfile: node/Dockerfile
             image: splatme-node
             description: "SplatMe's splat node: OpenSplat on an NVIDIA GPU, for WebODM"
+            licenses: AGPL-3.0-only
+            trainer_repo: https://github.com/WebODM/OpenSplat
+            commit_arg: OPENSPLAT_COMMIT
+          - trainer: opensplat-legacy
+            dockerfile: node/Dockerfile
+            # The same Dockerfile with CUDA 12.6 and its libtorch, for GPUs before Turing (GTX 10)
+            build_args: node/legacy.args
+            image: splatme-node-legacy
+            description: "SplatMe's splat node: OpenSplat on an older NVIDIA GPU (GTX 10 series), for WebODM"
             licenses: AGPL-3.0-only
             trainer_repo: https://github.com/WebODM/OpenSplat
             commit_arg: OPENSPLAT_COMMIT
@@ -106,13 +115,14 @@ jobs:
         id: image
         run: |
           # ghcr.io names are lower case; the node's version is its own (node/splatnode.py's VERSION), the same
-          # for both images
+          # for every image
           name="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}"
           version="$(python3 -c 'import re; print(re.search(r"^VERSION = \"(.+)\"", open("node/splatnode.py").read(), re.M).group(1))')"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           # What goes into the image, as one hash: the image carries it, so a published version can be compared
-          echo "inputs=$(cat "${{ matrix.dockerfile }}" node/splatnode.py | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          # (its build arguments' file too, for an image that has one)
+          echo "inputs=$(cat "${{ matrix.dockerfile }}" node/splatnode.py ${{ matrix.build_args }} | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           # The trainer's source, at the commit the Dockerfile builds (its source offer, with this recipe)
           commit="$(sed -n 's/^ARG ${{ matrix.commit_arg }}=\([0-9a-f]\{40\}\)$/\1/p' "${{ matrix.dockerfile }}")"
           if [ -z "$commit" ]; then
@@ -195,8 +205,17 @@ jobs:
           df -h /
       - name: Build the image
         if: steps.published.outputs.skip != 'true'
+        env:
+          BUILD_ARGS_FILE: ${{ matrix.build_args }}
         run: |
-          docker build node -f "${{ matrix.dockerfile }}" \
+          # The image's build arguments, one KEY=VALUE a line of its file (none for an image without one)
+          args=()
+          if [ -n "$BUILD_ARGS_FILE" ]; then
+            while IFS= read -r line; do
+              case "$line" in ''|'#'*) ;; *) args+=(--build-arg "$line") ;; esac
+            done < "$BUILD_ARGS_FILE"
+          fi
+          docker build node -f "${{ matrix.dockerfile }}" ${args[@]+"${args[@]}"} \
             -t "${{ steps.image.outputs.name }}:${{ steps.image.outputs.version }}" \
             -t "${{ steps.image.outputs.name }}:latest" \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
@@ -209,7 +228,7 @@ jobs:
       - name: Push the image under this run's tag
         if: steps.image.outputs.publish == 'true' && steps.published.outputs.skip != 'true'
         run: |
-          # Not its version nor latest yet: the publish job gives it those once both images are built, so one image
+          # Not its version nor latest yet: the publish job gives it those once all images are built, so one image
           # failing publishes neither (an upgrade would otherwise get a node with no plugin release behind it)
           name="${{ steps.image.outputs.name }}"
           docker tag "$name:${{ steps.image.outputs.version }}" "$name:run-$GITHUB_RUN_ID"
@@ -217,7 +236,7 @@ jobs:
 
   publish:
     name: Publish the splat node's images
-    # Once both images are built (needs waits for every matrix entry and fails if one did)
+    # Once every image is built (needs waits for every matrix entry and fails if one did)
     needs: node
     if: github.ref_type == 'tag' || inputs.publish_image
     runs-on: ubuntu-24.04
@@ -232,7 +251,7 @@ jobs:
       - name: Give this run's images their version and latest
         run: |
           version="$(python3 -c 'import re; print(re.search(r"^VERSION = \"(.+)\"", open("node/splatnode.py").read(), re.M).group(1))')"
-          for image in splatme-node splatme-node-lichtfeld; do
+          for image in splatme-node splatme-node-legacy splatme-node-lichtfeld; do
             name="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$image"
             # An image this run built (one already published was skipped, and keeps its tags)
             docker buildx imagetools inspect "$name:run-$GITHUB_RUN_ID" >/dev/null 2>&1 || continue
@@ -251,7 +270,7 @@ jobs:
           # before the plugin's release is made: set it public (the package's settings) and run the release again
           docker logout ghcr.io
           version="$(python3 -c 'import re; print(re.search(r"^VERSION = \"(.+)\"", open("node/splatnode.py").read(), re.M).group(1))')"
-          for image in splatme-node splatme-node-lichtfeld; do
+          for image in splatme-node splatme-node-legacy splatme-node-lichtfeld; do
             name="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$image"
             if ! out="$(docker buildx imagetools inspect "$name:$version" 2>&1)"; then
               echo "::error::$name:$version can't be pulled without a login (a private package?): $out"
