@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Stands in for OpenSplat in the service's tests: the same arguments and output, no training.
 
-FAKE_TRAINER (environment): "fail" ends with an error, "oom" with CUDA's out-of-memory message, "slow" waits
+FAKE_TRAINER (environment): "fail" ends with an error, "oom" with CUDA's out-of-memory message, "nokernel"
+with CUDA's error for a GPU the image has no code for (tests/opensplat-no-kernel-image.txt), "slow" waits
 a long time between steps (for the tests that cancel). Misbehaving, for the tests that make failures happen:
 "stubborn" ignores SIGTERM, "silent" stops printing without exiting; both give up after 60 s, so a run against a
 node that can't stop them leaves nothing behind for long. "orphan" trains, but first starts a child that ignores
@@ -48,6 +49,13 @@ if mode == "orphan":
     child = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"])
     with open(os.environ["FAKE_TRAINER_PID"], "w") as f:
         f.write(str(child.pid))
+if mode == "nokernel":
+    # CUDA's words for a GPU the image has no code for, as the real run printed them, then a longer stack trace
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "opensplat-no-kernel-image.txt")) as f:
+        lines = f.read().splitlines()
+    for line in lines[3:] + [line for line in lines if line.startswith("frame #")] * 2:
+        print(line, flush=True)
+    sys.exit(1)
 if mode == "oom":
     print("CUDA out of memory. Tried to allocate 2.00 GiB", flush=True)
     sys.exit(134)

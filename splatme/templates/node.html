@@ -23,8 +23,8 @@ the default (what trains when none is chosen). A token is never shown.
 <div class="panel panel-default" id="splatme-guide" style="display: none;">
     <div class="panel-heading"><i class="fa fa-download fa-fw"></i> Set Up a Splat Node</div>
     <div class="panel-body">
-        <p>The splat node trains the splats, in a container on a machine with an NVIDIA GPU (GTX 16 or RTX 20 to
-            RTX 50 series). That machine needs the GPU's driver, Docker with Compose v2, and the
+        <p>The splat node trains the splats, in a container on a machine with an NVIDIA GPU (GTX 10, GTX 16 or RTX 20 to
+            RTX 50 series; on a GTX 10 the install picks the legacy node by itself). That machine needs the GPU's driver, Docker with Compose v2, and the
             <a href="https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html" target="_blank" rel="noopener noreferrer">NVIDIA Container Toolkit</a>.
             The install downloads the node's image (4 GB; 10.4 GB once unpacked), checks the GPU and starts the node; run it in a terminal
             on that machine. The node trains with OpenSplat; add <code>--trainer lichtfeld</code> to train with

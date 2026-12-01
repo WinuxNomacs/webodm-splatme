@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs, upgrades and uninstalls SplatMe's splat node: the GPU container that trains WebODM tasks' splats.
 #
-#   splatnode.sh install [--trainer opensplat|lichtfeld] [--webodm <container> | --standalone] [--port <port>]
+#   splatnode.sh install [--trainer opensplat|opensplat-legacy|lichtfeld] [--webodm <container> | --standalone] [--port <port>]
 #   splatnode.sh upgrade [--force] | status | connect [--webodm <container>] [--force] | uninstall [--yes]
 #   Each takes --name <name> for another node on the same machine (a second trainer, say): see below.
 #
@@ -9,7 +9,8 @@
 #   curl -fsSL https://github.com/WinuxNomacs/webodm-splatme/releases/latest/download/splatnode.sh | bash -s install
 #
 # install: checks Docker, Compose and the GPU, writes a compose file and a token to $SPLATNODE_DIR, pulls the image
-#   and starts it. --trainer picks the image: OpenSplat's (the default) or LichtFeld Studio's; another trainer later
+#   and starts it. --trainer picks the image: OpenSplat's (the default), OpenSplat's legacy one (for GPUs before
+#   the GTX 16 and RTX 20 series, as the GTX 10: chosen by itself for such a GPU) or LichtFeld Studio's; another trainer later
 #   is a new install (uninstall, then install), or a second node beside it (--name). When WebODM runs on this machine (its webapp container is found,
 #   or named with --webodm), the node joins WebODM's Docker network, listens on this machine only, and SplatMe's
 #   settings get its address and token; otherwise (or with --standalone) it listens on every address, and the
@@ -59,6 +60,7 @@ IMAGE="${SPLATNODE_IMAGE:-}"  # empty: the published image of the trainer chosen
 image_of() {
     case "$1" in
         opensplat) echo "ghcr.io/winuxnomacs/splatme-node:latest" ;;
+        opensplat-legacy) echo "ghcr.io/winuxnomacs/splatme-node-legacy:latest" ;;
         lichtfeld) echo "ghcr.io/winuxnomacs/splatme-node-lichtfeld:latest" ;;
         *) return 1 ;;
     esac
@@ -113,15 +115,52 @@ check_docker() {
     docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 (docker compose) is not installed: https://docs.docker.com/compose/install/"
 }
 
+# The first GPU's compute capability (6.1 for a GTX 10, 7.5 for a GTX 16 or RTX 20) as nvidia-smi reads it, run as
+# given ("nvidia-smi" on this machine, or a docker run of it); nothing when it can't say (no GPU, an older driver)
+compute_cap() {
+    "$@" --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n 1 | tr -d ' \r' \
+        | grep -E '^[0-9]+\.[0-9]+$' || true
+}
+
+# The trainer for a GPU of compute capability $1: the one asked for (TRAINER), or OpenSplat's legacy image below 7.5
+# and its own otherwise; fails when the image asked for cannot run on that GPU. Nothing to check without a reading.
+fit_trainer() {
+    local cap="$1" asked="$2" older
+    [ -n "$cap" ] || return 0
+    older="$(awk -v c="$cap" 'BEGIN { print (c < 7.5) ? 1 : 0 }')"
+    if [ -z "$asked" ]; then
+        if [ "$older" = 1 ]; then TRAINER=opensplat-legacy; else TRAINER=opensplat; fi
+    fi
+    if [ "$(awk -v c="$cap" 'BEGIN { print (c < 6.0) ? 1 : 0 }')" = 1 ]; then
+        fail "This GPU (compute capability $cap) is older than the GTX 10 series: no splat node runs on it."
+    fi
+    case "$TRAINER:$older" in
+        lichtfeld:1) fail "LichtFeld Studio needs a GTX 16, RTX 20 or newer GPU (this one has compute capability $cap): install with --trainer opensplat-legacy." ;;
+        opensplat:1) fail "This GPU (compute capability $cap) needs the legacy node: install with --trainer opensplat-legacy." ;;
+        opensplat-legacy:0) fail "The legacy node is for GPUs older than the GTX 16 and RTX 20 series; this one (compute capability $cap) needs --trainer opensplat, or no --trainer." ;;
+    esac
+    return 0
+}
+
 check_gpu() {
     say "Checking that containers can use the GPU"
-    local gpus
+    local gpus cap
     if ! gpus="$(docker run --rm --gpus all --entrypoint nvidia-smi "$IMAGE" -L 2>&1)"; then
         say "$gpus" >&2
-        if [ "$PULLED" = 1 ]; then docker image rm "$IMAGE" >/dev/null 2>&1 && say "The image just downloaded was deleted." >&2 || true; fi
+        drop_pulled
         fail "A container cannot use the GPU. The node needs an NVIDIA GPU, its driver, and the NVIDIA Container Toolkit: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html"
     fi
     say "$gpus"
+    # This machine had no nvidia-smi to read the GPU before the download: the container's says whether the image fits
+    if [ -z "$HOST_CAP" ]; then
+        cap="$(compute_cap docker run --rm --gpus all --entrypoint nvidia-smi "$IMAGE")"
+        (fit_trainer "$cap" "$TRAINER") || { drop_pulled; exit 1; }
+    fi
+}
+
+# A failed check after the download deletes the image it downloaded
+drop_pulled() {
+    if [ "$PULLED" = 1 ]; then docker image rm "$IMAGE" >/dev/null 2>&1 && say "The image just downloaded was deleted." >&2 || true; fi
 }
 
 pull_image() {
@@ -422,11 +461,10 @@ free_port() {
 }
 
 cmd_install() {
-    local webodm="" standalone=0 port=""
-    TRAINER=opensplat
+    local webodm="" standalone=0 port="" asked=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            --trainer) TRAINER="${2:?--trainer needs opensplat or lichtfeld}"; shift 2 ;;
+            --trainer) asked="${2:?--trainer needs opensplat, opensplat-legacy or lichtfeld}"; shift 2 ;;
             --webodm) webodm="${2:?--webodm needs a container name}"; shift 2 ;;
             --standalone) standalone=1; shift ;;
             --port) port="${2:?--port needs a number}"; shift 2 ;;
@@ -434,7 +472,16 @@ cmd_install() {
         esac
     done
     [ -f "$DIR/compose.yml" ] && fail "A splat node is already installed in $DIR: use upgrade, or uninstall first (or install another with --name)."
-    image_of "$TRAINER" >/dev/null || fail "--trainer is opensplat or lichtfeld, not $TRAINER."
+    [ -z "$asked" ] || image_of "$asked" >/dev/null || fail "--trainer is opensplat, opensplat-legacy or lichtfeld, not $asked."
+    # The GPU read on this machine before anything is downloaded, to pick the image that runs on it
+    TRAINER="$asked"
+    HOST_CAP=""
+    if command -v nvidia-smi >/dev/null; then HOST_CAP="$(compute_cap nvidia-smi)"; fi
+    fit_trainer "$HOST_CAP" "$asked"
+    [ -n "$TRAINER" ] || TRAINER=opensplat  # no reading here: the container's is checked after the download
+    if [ -z "$asked" ] && [ "$TRAINER" = opensplat-legacy ]; then
+        say "This GPU (compute capability $HOST_CAP) is older than the GTX 16 and RTX 20 series: installing the legacy node."
+    fi
     [ -n "$IMAGE" ] || IMAGE="$(image_of "$TRAINER")"
     if [ -z "$port" ]; then
         port="$(free_port)"

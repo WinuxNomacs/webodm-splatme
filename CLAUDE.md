@@ -82,6 +82,11 @@ it short; edit in place.
   can't survive exits the process for Docker to restart. Keep it so: a change to it adds a test in `node/tests`
   that makes its failure happen. OpenSplat's output is parsed against `node/tests/opensplat-output.txt` (a real
   run) and `opensplat-out-of-memory.txt` (from the pinned libtorch): capture both again when the pin changes.
+  `legacy.args` builds `Dockerfile` as the legacy node (CUDA 12.6 and its libtorch, for GTX 10 and other GPUs
+  before Turing, which PyTorch's CUDA 12.8 builds dropped; `splatnode.sh install` picks it from the GPU's compute
+  capability); the Dockerfile checks that libtorch has code for every GPU it builds for. It cannot run on the dev
+  GPU (an RTX 50): there it fails with "no kernel image", the sample `node/tests/opensplat-no-kernel-image.txt`;
+  a training on a GTX 10 is checked by a tester before a release that changes it.
   `lichtfeld.Dockerfile` is the same node with LichtFeld Studio (its own build at a pinned commit, its install
   rules, then a runtime stage; `docker build -f node/lichtfeld.Dockerfile -t splatme-node-lichtfeld:dev node`).
   Its output (through a pseudo-terminal) is parsed against `node/tests/lichtfeld-output.txt`, `-failure.txt`,
@@ -95,12 +100,12 @@ it short; edit in place.
   WebODM (the last release installed, upgraded to the new zip and node), run again if shipped code changes after.
 - **Never push and never tag.** `.github/workflows/release.yml` runs only for a pushed `v*` tag (which must be
   the manifest's version) or by hand: it attaches `splatme-<version>.zip` (built by `dev/build-zip.sh`) and
-  `node/splatnode.sh` (which the docs fetch from `releases/latest`) to a GitHub release, and pushes the node's two images, `ghcr.io/winuxnomacs/splatme-node` (OpenSplat) and `splatme-node-lichtfeld`
-  (a matrix in one job, each pushed under `run-<run id>`; once both are built the `publish` job gives them the node's
-  own version and `latest`, then checks both pull without a login: a new package starts private on ghcr.io and must
+  `node/splatnode.sh` (which the docs fetch from `releases/latest`) to a GitHub release, and pushes the node's three images, `ghcr.io/winuxnomacs/splatme-node` (OpenSplat), `splatme-node-legacy` (its
+  `legacy.args` build) and `splatme-node-lichtfeld` (a matrix in one job, each pushed under `run-<run id>`; once all
+  are built the `publish` job gives them the node's own version and `latest`, then checks each pulls without a login: a new package starts private on ghcr.io and must
   be made public), before the release is created; then it publishes the docs site to GitHub Pages (by hand only with "Publish the documentation";
-  a run by hand builds both images too, without pushing them, before the docs deploy: OpenSplat's about 30
-  minutes). A change to either Dockerfile or `node/splatnode.py` needs a new `VERSION` there: a version's image is built
+  a run by hand builds every image too, without pushing them, before the docs deploy: OpenSplat's about 30
+  minutes). A change to either Dockerfile, `node/legacy.args` or `node/splatnode.py` needs a new `VERSION` there: a version's image is built
   once, and carries a hash of its Dockerfile and `splatnode.py`, so a release whose node changed under a published version fails. Never add a
   push or pull-request trigger.
 - **Each release's entry in WebODM's plugin directory** (the release zip's URL and SHA-256 appended to

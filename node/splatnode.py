@@ -27,7 +27,9 @@ Settings (environment): SPLATNODE_PORT (3100), SPLATNODE_TOKEN, SPLATNODE_DATA (
 SPLATNODE_TRAINER (the trainer's program: its kind's own path by default), SPLATNODE_TRAINER_KIND (opensplat or
 lichtfeld: the adapter in TRAINERS that runs it; an unknown kind stops the node at start), SPLATNODE_KEEP_HOURS (48:
 a finished job is deleted after that),
-SPLATNODE_STALL_MINUTES (STALL_MINUTES: a trainer that prints nothing for that long is stopped).
+SPLATNODE_STALL_MINUTES (STALL_MINUTES: a trainer that prints nothing for that long is stopped), SPLATNODE_VARIANT
+("legacy" in the legacy image, built for GPUs before Turing: /info says so, and a GPU it has no code for is sent to
+the standard image).
 
 How it stays up (each has a test in tests/test_splatnode.py that makes the failure happen):
 
@@ -79,7 +81,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import MappingProxyType
 from urllib.parse import parse_qsl, urlsplit
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 QUEUED, RUNNING, COMPLETED, FAILED, CANCELED = "queued", "running", "completed", "failed", "canceled"
 FINISHED = (COMPLETED, FAILED, CANCELED)
@@ -139,6 +141,11 @@ REWRITE_CHUNK = 64 << 20  # bytes of the model read at a time, whatever a vertex
 # OpenSplat's output, as tests/opensplat-output.txt holds it from a real run of the pinned commit
 STEP_LINE = re.compile(rb"^Step (\d+): \S+ \[(\d+)%\]")
 OUT_OF_MEMORY = re.compile(r"out of memory", re.IGNORECASE)
+# CUDA's words for a GPU the image has no code for (tests/opensplat-no-kernel-image.txt: the legacy image on an RTX 50)
+NO_KERNEL_IMAGE = re.compile(r"no kernel image is available|cudaErrorNoKernelImageForDevice|CUDA_ERROR_NO_BINARY_FOR_GPU",
+                             re.IGNORECASE)
+# The image's variant: "legacy" for the one built for GPUs before Turing (GTX 10), None for the standard one
+VARIANT = os.environ.get("SPLATNODE_VARIANT") or None
 
 
 class OpenSplat:
@@ -623,22 +630,34 @@ def explain(code, tail, adapter=TRAINERS["opensplat"]):
     """Why the trainer failed, from its exit code and the end of its output."""
     if adapter.out_of_memory.search(tail):
         return "The GPU ran out of memory. Try a smaller image size or fewer gaussians."
+    if NO_KERNEL_IMAGE.search(tail):
+        if VARIANT == "legacy":
+            return ("This GPU is too new for the legacy splat node: reinstall the node with splatnode.sh install "
+                    "--trainer opensplat (or with no --trainer).")
+        return ("This node's image does not run on this GPU. A GTX 10 or older GPU needs the legacy splat node: "
+                "reinstall it with splatnode.sh install --trainer opensplat-legacy.")
     lines = [line.strip() for line in tail.splitlines() if line.strip()]
     how = "was killed by signal %s" % -code if code < 0 else f"ended with code {code}"
     return "The trainer {}{}".format(how, ": " + lines[-1][:500] if lines else "")
 
 
 def gpu_info():
-    """The first GPU's name and memory in MiB, or None without nvidia-smi or a GPU."""
-    try:
-        out = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name,memory.total,memory.used", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=10, check=True,
-        ).stdout.strip().splitlines()[0]
-        name, total, used = [part.strip() for part in out.split(",")]
-        return {"name": name, "memory_total": int(total), "memory_used": int(used)}
-    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
-        return None
+    """The first GPU's name, memory in MiB and compute capability ("6.1"; None from an nvidia-smi that can't say),
+    or None without nvidia-smi or a GPU."""
+    for fields in ("name,memory.total,memory.used,compute_cap", "name,memory.total,memory.used"):
+        try:
+            out = subprocess.run(
+                ["nvidia-smi", "--query-gpu=" + fields, "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=10, check=True,
+            ).stdout.strip().splitlines()[0]
+            name, total, used, *cap = [part.strip() for part in out.split(",")]
+            return {"name": name, "memory_total": int(total), "memory_used": int(used),
+                    "compute_cap": cap[0] if cap else None}
+        except subprocess.CalledProcessError:
+            continue  # an older nvidia-smi refuses compute_cap: asked again without it
+        except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+            return None
+    return None
 
 
 def read_job(path, job_id, adapter=TRAINERS["opensplat"]):
@@ -879,9 +898,12 @@ class Node:
         with self.lock:
             running = [j["id"] for j in self.jobs.values() if j["state"] == RUNNING]
             queued = len(self.queue)
+        trainer = self.trainer_version()
+        if trainer and VARIANT == "legacy":
+            trainer += " (legacy GPUs)"
         return {
-            "name": "SplatMe splat node", "version": VERSION, "trainer": self.trainer_version(),
-            "trainer_kind": self.adapter.kind, "supports": dict(self.adapter.supports),
+            "name": "SplatMe splat node", "version": VERSION, "trainer": trainer,
+            "trainer_kind": self.adapter.kind, "variant": VARIANT, "supports": dict(self.adapter.supports),
             "continue_from": {"properties": list(SPLAT_PROPERTIES), "sh_degrees": list(self.adapter.continue_sh)},
             "gpu": self.gpu_reading(bool(running)), "running": running[0] if running else None, "queued": queued,
             "options": {n: describe_option(s) for n, s in self.adapter.options.items()},
@@ -1023,7 +1045,8 @@ class Node:
                 return
             job = self.jobs[job_id]
         folder = self.path(job_id)
-        output = {"tail": b"", "last": time.monotonic()}
+        # cause: CUDA's line for a GPU the image has no code for, kept apart: the stack trace after it outgrows the tail
+        output = {"tail": b"", "last": time.monotonic(), "cause": b""}
         code = None
         with open(os.path.join(folder, "log.txt"), "wb") as log_file:
             why = self.unpack(job_id, log_file)
@@ -1045,7 +1068,8 @@ class Node:
             elif code == 0 and os.path.isfile(os.path.join(folder, MODEL)):
                 self.finish_job(job_id, COMPLETED)
             else:
-                self.finish_job(job_id, FAILED, explain(code, output["tail"].decode("utf-8", "replace"), self.adapter))
+                said = (output["cause"] + output["tail"]).decode("utf-8", "replace")
+                self.finish_job(job_id, FAILED, explain(code, said, self.adapter))
 
     def train(self, job_id, job, folder, log_file, output):
         """Runs the trainer until it ends or is stopped: (why it was stopped, or None; its exit code)."""
@@ -1211,6 +1235,8 @@ class Node:
                 output["last"] = time.monotonic()
                 if complete:
                     output["tail"] = (output["tail"] + line + b"\n")[-4096:]
+                    if not output["cause"] and NO_KERNEL_IMAGE.search(line.decode("utf-8", "replace")):
+                        output["cause"] = line[:500] + b"\n"
                     try:
                         log_file.write(line + b"\n")
                         log_file.flush()

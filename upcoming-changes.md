@@ -16,6 +16,9 @@ None open.
 
 **Up next**
 
+0. A legacy splat node for GTX 10 series GPUs (asked 2026-12-01, built on branch `legacy-node`, merged): checked
+   here as far as an RTX 50 allows; waiting on a tester's training on a GTX 10, which the release needs. See "31. A
+   legacy splat node for GTX 10 series GPUs".
 1. The splats' Clone (E1 on the splats): a source box, copies moved and turned, the spherical harmonics rotated
    about the vertical. To plan with the user. The Clone Patch selection could also serve the other shape tools
    (the user's decision 2026-11-29, a later phase).
@@ -5322,3 +5325,52 @@ the update matching the preview.
 - Steps: a spike first (the selection's highlight through to the back with a depth, on the check task's 850,000
   triangles, timed), then the edit and Replace (simpler), then Fill, then the docs.
 
+### 31. A legacy splat node for GTX 10 series GPUs (asked 2026-12-01)
+
+The user asked what the splat nodes need to support GTX 1080-class cards, and for a legacy node if they can't.
+
+**Findings (2026-12-01):**
+
+- GTX 10 = Pascal, compute capability 6.1. Both nodes ran only on 7.5 and later. The blocker is libtorch, not only
+  OpenSplat's `CMAKE_CUDA_ARCHITECTURES`: the pinned libtorch 2.7.1+cu128 holds sm_75, 80, 86, 90, 100, 120 (its
+  `-gencode` flags, read from `libtorch_cuda.so` in the published image). PyTorch removed Maxwell and Pascal from
+  its CUDA 12.8 builds (dev-discuss, 2025-07-14); its CUDA 12.6 builds keep them, and PyTorch 2.14 is the last
+  release with CUDA 12.6 wheels (dev-discuss notice, 2026-09-04). libtorch 2.7.1+cu126 holds sm_50, 60, 70, 75,
+  80, 86, 90 (downloaded and read here; sha256 `4a7ffb0c...`): its sm_60 runs on a 6.1 (code for X.y runs on
+  later X.z).
+- No prebuilt libtorch has both Pascal and Blackwell; building libtorch from source for both is hours a release.
+  Hence a second OpenSplat image. LichtFeld Studio needs 7.5 or later (its wiki): no legacy LichtFeld node.
+- Drivers: NVIDIA lists R580 as a long-term branch to August 2028; that it is the last for Pascal is a third-party
+  claim, not confirmed from NVIDIA.
+
+**Decisions (the user, 2026-12-01):** a tester with a GTX 10 card trains on it before release; `splatnode.sh`
+picks the image by itself from the GPU; the release workflow builds it as a third matrix entry.
+
+**Built (branch `legacy-node`):** `node/legacy.args` (the build arguments, read by the workflow and a local build)
+for `node/Dockerfile`, which now takes its base images, libtorch, `CUDA_ARCHS` and `VARIANT` as arguments and
+checks that libtorch has code for every GPU it builds for. Node 0.3.1: `/info`'s `variant` and the GPU's
+`compute_cap` (asked again without it from an nvidia-smi that refuses the field), the trainer named "OpenSplat
+1.2.2 (legacy GPUs)" on the legacy node (so SplatMe needs no change), and CUDA's "no kernel image" failure worded
+as which node to install. `splatnode.sh install` reads the compute capability with this machine's nvidia-smi
+before downloading (else the container's after), picks `opensplat-legacy` below 7.5, and refuses an image the GPU
+can't run (`--trainer` names it). Release workflow: the third image, its args file in the inputs hash.
+
+**How it can fail, unattended:** the wrong image for the GPU (refused at install; at training, the worded error);
+no nvidia-smi on the host (the container's reading after the download; the image is deleted when refused); an
+nvidia-smi without `compute_cap` (no reading: the install goes on with the standard image, as before); a driver too
+old for CUDA 12.6 (the GPU check fails, as for any image).
+
+**Tests:** `TestGpuInfo`, `TestTrainerOutput`'s no-kernel-image pair (against a real capture from the legacy image
+on the RTX 5060), `/info`'s variant, and `TestInstallPicksTheImageForTheGpu` (stand-ins for docker and nvidia-smi
+first on PATH: auto pick, each refusal, the container's reading, the downloaded image deleted).
+
+**Live (2026-12-01, RTX 5060):** the legacy image builds (8.0 GB; libtorch's check passes for 60, 61, 70) and
+also from `legacy.args` as its comment says; as a node, `/info` says `variant: legacy`, the labelled trainer and
+`compute_cap` 12.0; a real job through its API fails with "This GPU is too new for the legacy splat node...". The
+real run's message comes before a 3.7 KB stack trace, near the 4 KB tail the node keeps, so the node keeps that
+line apart (`output["cause"]`; a test with a longer trace saw it lost first). The standard image, rebuilt from the
+changed Dockerfile, still trains (100 steps on Brighton Beach). The legacy image needs a driver for CUDA 12.6 (its
+`NVIDIA_REQUIRE_CUDA` has no GeForce exception: 560 or later).
+
+**Left:** the tester's training on a GTX 10 (time, GPU memory, the node's log); the new ghcr.io package made
+public after its first push (the publish job checks it).
