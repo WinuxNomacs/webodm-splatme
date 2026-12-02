@@ -16,13 +16,17 @@ None open.
 
 **Up next**
 
-0. A legacy splat node for GTX 10 series GPUs (asked 2026-12-01, built on branch `legacy-node`, merged): checked
+0. Release 0.6.0 (plugin 0.6.0, node 0.3.1): the review is done (2026-12-02, see "Release review of 0.6.0"); its
+   fixes on branches (editor A, F to I, Q, R; plugin B, J, L, P, T, U, AF; node K, M, V, X, Y, AA, AB; release E,
+   AC to AE; docs C, D, N and the rest), then the user's workflow run by hand (O), the release check on WebODM 4.1.1,
+   the release branch.
+1. A legacy splat node for GTX 10 series GPUs (asked 2026-12-01, built on branch `legacy-node`, merged): checked
    here as far as an RTX 50 allows, then on a GTX 1080 (2026-12-02): it installs, trains and shows, at Draft and
    High. See "31. A legacy splat node for GTX 10 series GPUs" (Live, GTX 1080).
    Its install, upgrade and uninstall reviewed on the GTX 1080 (2026-12-02, branch `legacy-install-fixes`): four
    bugs fixed; the rest planned in "33. The legacy node's install, upgrade and uninstall reviewed", for the user to
    prioritise.
-1. The splats' Clone Patch (E1 on the splats, built 2026-12-01, branch `splat-clone`): a source box, copies
+2. The splats' Clone Patch (E1 on the splats, built 2026-12-01, branch `splat-clone`): a source box, copies
    placed by clicking, Add or Replace. See "32. Clone Patch on the splats". Anchored at the source splats'
    median height (the user, 2026-12-01; branch `clone-anchor`). The Clone Patch selection could also
    serve the other shape tools (the user's decision 2026-11-29, a later phase).
@@ -898,6 +902,92 @@ anyone who may see the task, its file kept per task until the edits or the model
   frees the panel; the notice shows after a change and clears after Apply; Cancel stops an Apply and keeps the
   model; at 320 px the drawing controls stay in sight; a plain user who may not see the task gets the heading,
   the link back and the reason; no console error.
+
+### Release review of 0.6.0 (done 2026-12-02; fixes: all but S, W, Z, the user's choice 2026-12-02)
+
+`main` at 68f2bbf (plugin 0.6.0 to be, node 0.3.1 unpublished), against v0.5.0. Read by five readers in parallel
+(the plugin's Python, its pages, the splat node, the release and its pins, the docs), the main findings checked
+again in the code before this record ("checked": confirmed in the code or made to happen by a script against the
+real code; "read": from reading only). Tests: Jest 274, node 149, Django 236, all passing. Live sweep: Dashboard,
+SplatMe → Tasks, SplatMe → Settings, SplatMe → Node Settings, as `admin` and `testuser`, 320 and 1,280 px, both
+dev nodes on node 0.3.1: no console error but livereload's, no horizontal overflow, the plain user refused the
+admin page (403) and shown no node address.
+
+The user's decisions (2026-12-02): fix all but S, W and Z; ship Several GPUs saying it has been checked only with a
+simulated second GPU (N); move the dev stack to WebODM 4.1.1 and run the release check on it (E); the user runs the
+release workflow by hand once before the tag, so the legacy image is built on a runner (O).
+
+**High**
+- **A (checked)**: a model Clone Patch makes Edit Splats' 3D Model throw: `drawShapes` (`viewer.js`) draws every
+  `clonepatch`'s source as a box since the splats' Clone Patch, and the model's has no `center`. A task with one
+  saved can't open its model ("The model did not load: edit.center is not iterable"); the first copy placed is not
+  saved. Draw the box (and attach the handles) only for the splats' kind.
+- **B (checked)**: a Replace copy that turns a patch in place (as many splats removed as added) is dropped:
+  `shown_model`'s `kept == total and not change` (`training.py`) returns the trained model, since `kept` counts the
+  copies. Apply, the import and Download give the unedited model while the page says applied.
+- **C (checked)**: "Administration → SplatMe" is wrong on WebODM 4.0.x (no Administration item there since 0.6.0;
+  WebODM adds it from 4.1.0): about 15 places in the docs, `splatnode.sh` (`say` before Add a Splat Node),
+  `node.html` (the GPU warning, `notes()`). Name SplatMe → Node Settings.
+- **D (checked)**: Getting Started's Upgrade is still 0.4.0 to 0.5.0 (WebODM 4.0.1, the 0.5.0 zip, node 0.3.0); the
+  install's sample says 0.3.0.
+- **E (checked)**: WebODM 4.1.1 released 2026-12-02 (a never-cache middleware, nginx headers for `/static/`; Django
+  and DRF unchanged); the dev pin is 4.1.0.
+
+**Medium**
+- **F (checked)**: dragging a splats Clone Patch's source box drops its `anchor` (the transform's `objectChange`
+  replaces `source`), so every copy jumps in height; Place More Copies sets the anchor again, moving copies placed.
+- **G (checked)**: the source's 200,000-splat limit counts kept splats on the page, every trained splat on the
+  server (`edits.py`): Place Copies allowed, Update the Model refused.
+- **H (checked)**: deleting an edit or Undo while placing copies leaves the tool on an index: on the splats every
+  move throws, on the model a click overwrites another edit. End the tool in `remove`, `clear` and `step`.
+- **I (read)**: on touch, a tap places no model Clone Patch copy (the hit is set only on a move); neither tool can
+  turn or raise a copy without a wheel or keys.
+- **J (checked)**: `node.py`'s `CURRENT_VERSION` is 0.3.0: a 0.3.0 node's administrator is not told GPU choice needs
+  0.3.1.
+- **K (checked)**: a slow `nvidia-smi` (over 10 s) at a job's start drops the GPU given to the node: no
+  `CUDA_VISIBLE_DEVICES`, nothing in the log. Fall back to the node's last reading and say so.
+- **L (read)**: one GET while an assigned GPU is missing from `/info` deletes the assignment for good
+  (`forget_gpu`). Keep it; a missing GPU trains on automatic and the admin page warns.
+- **M (checked)**: the node's "no kernel image" message says `install --trainer ...`, which refuses while a node is
+  installed; `upgrade` moves it. Also the legacy node's message, and The Splat Node page.
+- **N (checked)**: Several GPUs checked only with a simulated second GPU; the docs and changelog say so.
+- **O (read)**: the legacy image never built on a runner: the user's run by hand before the tag.
+- **P (checked)**: Clone Patch limits are per edit (10,000 copies allowed in all: about 27 min for a 10M-splat model,
+  part of it in a Download GET); a `MemoryError` in `copies()` fails a finished training instead of falling back to
+  without edits. Cap the copies per task; catch `MemoryError`.
+
+**Low**
+- Pages: **Q** a copy's raise unlimited on the page (the server refuses beyond 20 m); **R** a model Clone Patch
+  worker error shows as "It takes nothing", a dead worker as "Finding what it takes…" for ever; **S** (deferred)
+  copy meshes rebuilt on every frame of a source-box drag.
+- Plugin: **T** OneNode POST saves the GPU before the name and address are checked (a 400 leaves it saved); **U**
+  GPU UUIDs reach every user; **AF** `edits.py`'s comment on `copies` (None is refused).
+- Node: **V** a job record with a field of the wrong type stops the queue while `/health` says ok; **W** (deferred,
+  as in 0.3.0) 128 idle unauthenticated sockets lock a standalone node out; **X** a failed move then a second
+  upgrade leaves the old image; **Y** `other_gpus` proposes a node already installed; **Z** (deferred, no effect on
+  0.6.0) the driver check reads the local `:latest`; **AA** one `[N/A]` from `nvidia-smi` drops every GPU, and its
+  output is parsed against hand-written stand-ins only (capture samples); **AB** `job_gpu` stays set after a trainer
+  that failed to start.
+- Release: **AC** the anonymous pull is checked after `latest` moved (0.5.0's run showed a new package from this
+  repo comes out public: CLAUDE.md's "starts private" reworded); **AD** cross-spawn's critical advisory (Windows,
+  dev only): lock update; **AE** the hash error names no `legacy.args`, a transient `imagetools` error read as a
+  private package, `persist-credentials`, job timeouts, the header comment, `requirements-dev.txt`'s 4.0.1, the
+  vendor README's `modelView.js`.
+
+**Documentation** (corrections, then removals): the legacy image in Licences and Source; `install.md`'s node
+versions; the Circle drawn from its middle; `editing.png` without Clone Patch; nodes sharing a GPU (several GPUs);
+the GPU line only with two or more; "before downloading" only with `nvidia-smi`; a second node added by itself on
+WebODM's machine; the overviews without Clone Patch; `using.md` "0.3.0 or later"; `how-it-works.md` 4.1.0; the
+texture-limit message without Clone Patch; the changelog's order and its node requirement in the header; CLAUDE.md's
+node paragraph and code list. Removed: the changelog's 4.0.1 history and "Docker Desktop lets such a node start",
+`editing.md`'s median, `splat-node.md`'s PyTorch reason, CLAUDE.md's 4.0.1 history, the GPU warning's wording.
+
+**Found sound**: the splats' Clone Patch rule on the page and the server (but G), its spherical harmonics turned
+(checked numerically); permissions, CSRF, XSS, the token; every WebODM API used exists in 4.0.0; 0.5.0's saved state
+reads unchanged; the node's failure handling (the upgrade from 0.5.0's install on a GTX 10 against stand-ins, a
+failed download or compose up undone); the release workflow (triggers, permissions, actions pinned by SHA and
+latest, the zip, 0.3.1 built new and 0.3.0 left); the pins (but E and AD; Zensical 0.1.5 and minor dev pins
+behind, no advisories).
 
 ### Fixes from the release review of 0.5.0 (built 2026-11-27)
 
