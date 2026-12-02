@@ -1547,3 +1547,19 @@ class TestTheDriverCheckMatchesTheImages(unittest.TestCase):
         lichtfeld = re.findall(r"^FROM nvidia/cuda:(\d+\.\d+)\.\d+-base", texts["lichtfeld.Dockerfile"], re.MULTILINE)
         self.assertEqual(lichtfeld, [script.group(2)])
 
+
+
+class TestComposeLegacyMatchesItsArgs(unittest.TestCase):
+    """node/compose.legacy.yml (the legacy node without splatnode.sh, on top of compose.yml) builds with the arguments
+    of node/legacy.args, which the release workflow builds the published image from, and names that image."""
+
+    def test_its_build_arguments_are_legacy_args_and_its_image_the_legacy_one(self):
+        node = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(node, "legacy.args")) as f:
+            wanted = dict(line.split("=", 1) for line in f.read().splitlines() if line and not line.startswith("#"))
+        with open(os.path.join(node, "compose.legacy.yml")) as f:
+            text = f.read()
+        args = text.split("      args:\n", 1)[1]
+        found = dict(re.findall(r'^        ([A-Z0-9_]+): "([^"]*)"$', args, re.MULTILINE))
+        self.assertEqual(found, wanted)
+        self.assertIn("    image: ghcr.io/winuxnomacs/splatme-node-legacy:${SPLATNODE_VERSION:-latest}\n", text)

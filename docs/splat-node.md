@@ -11,7 +11,8 @@ asking, as the node then listens on that machine only (`--force` does not ask).
 **Without the script**, from a checkout: `SPLATNODE_TOKEN=<a secret> docker compose -f node/compose.yml up -d`
 runs OpenSplat's node (`--build` compiles the image instead: it downloads libtorch and compiles
 [OpenSplat](https://github.com/WebODM/OpenSplat) v1.2.2 for CUDA 12.8, for GTX 16 and RTX 20 to RTX 50 series, and
-needs about 27 GB of disk).
+needs about 27 GB of disk). For a GTX 10 series GPU, add `-f node/compose.legacy.yml` after
+`-f node/compose.yml`: the [legacy node](#older-gpus-gtx-10-series), published or compiled the same way.
 
 ## Trainers
 
