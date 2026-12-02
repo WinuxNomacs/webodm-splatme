@@ -3,6 +3,7 @@ import http.client
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -1273,7 +1274,7 @@ class TestInstallPicksTheImageForTheGpu(unittest.TestCase):
     DOCKER = """#!/bin/sh
 echo "$*" >> "$FAKE_LOG"
 case "$*" in
-    info|"compose version"|"pull "*|"image rm "*) exit 0 ;;
+    info|"compose version"|"pull "*|"image rm "*|"compose "*" ps"*) exit 0 ;;
     *"--entrypoint nvidia-smi"*" -L")
         if [ -n "$FAKE_OLD_DRIVER" ]; then
             echo "docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error running prestart hook #0: exit status 1, stdout: , stderr: Auto-detected mode as 'legacy'" >&2
@@ -1286,9 +1287,17 @@ case "$*" in
 esac
 exit 1
 """
+    # Asked for the compute capability, FAKE_HOST_CAP; with no arguments, its header (the driver's CUDA version,
+    # FAKE_HOST_CUDA: 13.0 unless set, none when "-"), as the real one prints it
     NVIDIA_SMI = """#!/bin/sh
 echo "nvidia-smi $*" >> "$FAKE_LOG"
 [ -n "$FAKE_HOST_CAP" ] || { echo "NVIDIA-SMI has failed" >&2; exit 9; }
+if [ -z "$*" ]; then
+    cuda="${FAKE_HOST_CUDA:-13.0}"
+    [ "$cuda" = - ] && cuda="" || cuda="CUDA Version: $cuda"
+    echo "| NVIDIA-SMI 580.159.06             Driver Version: 582.66         $cuda     |"
+    exit 0
+fi
 echo "$FAKE_HOST_CAP"
 """
 
@@ -1389,6 +1398,35 @@ echo "$FAKE_HOST_CAP"
         self.assertIn("NVIDIA driver is too old for the node's image, which needs CUDA 12.6", said)
         self.assertNotIn("Container Toolkit: https", said)
 
+    def test_a_driver_too_old_for_the_legacy_image_is_refused_before_downloading(self):
+        code, said, calls = self.install(host_cap="6.1", FAKE_HOST_CUDA="12.4")
+        self.assertNotEqual(code, 0)
+        self.assertIn("runs CUDA up to 12.4, and the node's image needs CUDA 12.6", said)
+        self.assertFalse(any(c.startswith(("pull ", "run ")) for c in calls), calls)
+
+    def test_the_standard_image_needs_a_newer_driver_than_the_legacy_one(self):
+        code, said, calls = self.install(host_cap="8.6", FAKE_HOST_CUDA="12.7")
+        self.assertNotEqual(code, 0)
+        self.assertIn("needs CUDA 12.8", said)
+        _, said, calls = self.install(host_cap="6.1", FAKE_HOST_CUDA="12.7")
+        self.assertNotIn("CUDA up to", said)
+        self.assertIn("pull ghcr.io/winuxnomacs/splatme-node-legacy:latest", calls)
+
+    def test_a_driver_for_a_later_cuda_minor_is_not_taken_for_an_older_one(self):
+        _, said, _ = self.install(host_cap="8.6", FAKE_HOST_CUDA="12.10")
+        self.assertNotIn("CUDA up to", said)
+
+    def test_a_local_image_needs_the_cuda_it_says(self):
+        code, said, _ = self.install(host_cap="6.1", FAKE_HOST_CUDA="12.6", SPLATNODE_IMAGE="splatme-node-legacy:dev",
+                                     FAKE_IMAGE_ENV="NVIDIA_REQUIRE_CUDA=cuda>=12.9 brand=tesla,driver>=470\\n")
+        self.assertNotEqual(code, 0)
+        self.assertIn("needs CUDA 12.9", said)
+
+    def test_a_driver_that_does_not_say_its_cuda_lets_the_install_go_on(self):
+        _, said, calls = self.install(host_cap="6.1", FAKE_HOST_CUDA="-")
+        self.assertNotIn("CUDA up to", said)
+        self.assertIn("pull ghcr.io/winuxnomacs/splatme-node-legacy:latest", calls)
+
     def test_without_any_reading_the_install_goes_on_with_the_standard_image(self):
         _, said, _ = self.install(host_cap="", container_cap="")
         self.assertIn("GTX 1080", said)  # past the GPU check, to the next step
@@ -1403,15 +1441,15 @@ class TestUpgradeMovesToTheImageTheGpuNeeds(unittest.TestCase):
     SCRIPT, DOCKER, NVIDIA_SMI = (getattr(TestInstallPicksTheImageForTheGpu, n) for n in ("SCRIPT", "DOCKER", "NVIDIA_SMI"))
     setUp = TestInstallPicksTheImageForTheGpu.setUp
 
-    def upgrade(self, image, kind, host_cap):
+    def upgrade(self, image, kind, host_cap, cuda="", command="upgrade"):
         folder = self.env["SPLATNODE_DIR"]
         os.makedirs(folder)
         with open(os.path.join(folder, "compose.yml"), "w") as f:
             f.write("services: {}\n")
         with open(os.path.join(folder, ".env"), "w") as f:
             f.write(f"SPLATNODE_IMAGE={image}\nSPLATNODE_TRAINER_KIND={kind}\nSPLATNODE_TOKEN=t\nSPLATNODE_PORT=1\n")
-        env = dict(self.env, FAKE_HOST_CAP=host_cap, FAKE_CONTAINER_CAP="")
-        done = subprocess.run(["bash", self.SCRIPT, "upgrade"], check=False, env=env, stdin=subprocess.DEVNULL,
+        env = dict(self.env, FAKE_HOST_CAP=host_cap, FAKE_CONTAINER_CAP="", FAKE_HOST_CUDA=cuda)
+        done = subprocess.run(["bash", self.SCRIPT, command], check=False, env=env, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=60)
         with open(self.log) as f:
             calls = f.read().splitlines()
@@ -1443,7 +1481,69 @@ class TestUpgradeMovesToTheImageTheGpuNeeds(unittest.TestCase):
         self.assertIn("does not run on this GPU", said)
         self.assertEqual(written["SPLATNODE_IMAGE"], "ghcr.io/winuxnomacs/splatme-node:0.3.0")
 
+    def test_a_driver_too_old_for_the_image_it_moves_to_changes_nothing(self):
+        said, calls, written = self.upgrade("ghcr.io/winuxnomacs/splatme-node:latest", "opensplat", "6.1", cuda="12.4")
+        self.assertIn("needs CUDA 12.6", said)
+        self.assertFalse(any(c.startswith(("pull ", "compose -p")) for c in calls), calls)
+        self.assertEqual(written["SPLATNODE_IMAGE"], "ghcr.io/winuxnomacs/splatme-node:latest")
+
     def test_lichtfeld_on_a_gtx_10_is_told_to_reinstall(self):
         said, _, written = self.upgrade("ghcr.io/winuxnomacs/splatme-node-lichtfeld:latest", "lichtfeld", "6.1")
         self.assertIn("LichtFeld Studio does not run on this GPU", said)
         self.assertEqual(written["SPLATNODE_TRAINER_KIND"], "lichtfeld")
+
+
+class TestStatusSaysWhenTheImageDoesNotRunOnTheGpu(unittest.TestCase):
+    """splatnode.sh status names what to do when the node's image does not run on this GPU: upgrade for a published
+    OpenSplat image (which moves it), a new install otherwise. The same stand-ins; the node does not answer."""
+
+    SCRIPT, DOCKER, NVIDIA_SMI = (getattr(TestInstallPicksTheImageForTheGpu, n) for n in ("SCRIPT", "DOCKER", "NVIDIA_SMI"))
+    setUp = TestInstallPicksTheImageForTheGpu.setUp
+
+    def status(self, image, kind, host_cap):
+        return TestUpgradeMovesToTheImageTheGpuNeeds.upgrade(self, image, kind, host_cap, command="status")[0]
+
+    def test_a_gtx_10_on_the_standard_image_is_told_to_upgrade(self):
+        said = self.status("ghcr.io/winuxnomacs/splatme-node:latest", "opensplat", "6.1")
+        self.assertIn("This GPU (compute capability 6.1) can't run this node's image", said)
+        self.assertIn("splatnode.sh upgrade moves it to the legacy node", said)
+
+    def test_a_legacy_node_on_a_newer_gpu_is_told_to_upgrade(self):
+        said = self.status("ghcr.io/winuxnomacs/splatme-node-legacy:latest", "opensplat-legacy", "8.9")
+        self.assertIn("upgrade moves it to the standard one", said)
+
+    def test_a_node_on_the_image_its_gpu_needs_says_nothing_of_it(self):
+        for image, kind, cap in (("ghcr.io/winuxnomacs/splatme-node-legacy:latest", "opensplat-legacy", "6.1"),
+                                 ("ghcr.io/winuxnomacs/splatme-node:latest", "opensplat", "12.0")):
+            said = self.status(image, kind, cap)
+            self.assertNotIn("compute capability", said)
+            shutil.rmtree(self.env["SPLATNODE_DIR"])
+
+    def test_an_image_pinned_to_a_version_is_told_to_reinstall(self):
+        said = self.status("ghcr.io/winuxnomacs/splatme-node:0.3.0", "opensplat", "6.1")
+        self.assertIn("does not run on this GPU (compute capability 6.1): uninstall it, then install again", said)
+
+    def test_lichtfeld_on_a_gtx_10_is_told_to_reinstall(self):
+        said = self.status("ghcr.io/winuxnomacs/splatme-node-lichtfeld:latest", "lichtfeld", "6.1")
+        self.assertIn("LichtFeld Studio does not run on this GPU", said)
+
+
+class TestTheDriverCheckMatchesTheImages(unittest.TestCase):
+    """The CUDA version splatnode.sh asks of the driver for each published image is what that image is built on."""
+
+    def test_each_trainers_cuda_is_its_base_images(self):
+        node = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        texts = {}
+        for name in ("splatnode.sh", "legacy.args", "Dockerfile", "lichtfeld.Dockerfile"):
+            with open(os.path.join(node, name)) as f:
+                texts[name] = f.read()
+
+        def base(name):
+            return re.search(r"BASE_IMAGE=nvidia/cuda:(\d+\.\d+)\.", texts[name]).group(1)
+
+        script = re.search(r"case \"\$2\" in opensplat-legacy\) echo ([\d.]+) ;; \*\) echo ([\d.]+) ;;", texts["splatnode.sh"])
+        self.assertEqual(script.group(1), base("legacy.args"))
+        self.assertEqual(script.group(2), base("Dockerfile"))
+        lichtfeld = re.findall(r"^FROM nvidia/cuda:(\d+\.\d+)\.\d+-base", texts["lichtfeld.Dockerfile"], re.MULTILINE)
+        self.assertEqual(lichtfeld, [script.group(2)])
+
