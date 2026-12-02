@@ -26,6 +26,13 @@ x and y (get_rtc_offset). Heights are not offset.
              which ones they are
     colour   brightness, contrast, saturation, warmth (each -1 to 1, 0 for no change), at most one, no keep: changes
              the colours of the whole model (colour_change()), the light that changes with the view too
+    clonepatch  source (a box: center, size, turn), copies [{position [x, y, z], turn, raise, mode}, ...], no keep:
+             the trained splats inside the source that the edits above keep, copied (copies()); each copy's middle
+             is the source's middle moved to position and up by raise, turned about the vertical by turn (degrees,
+             counter-clockwise), each splat's rotation and the light that changes with the view turned with it. A
+             copy in mode "replace" first removes what is inside its box (the source's box where the copy is), of
+             the trained splats and of the copies before it; "add" removes nothing. The edits below act on the
+             copies too. Only trained splats are copied, never another Clone Patch's copies.
 
 The edits apply in their list's order: a removing shape or stroke takes out what it covers, a keeping shape the
 rest, the floaters theirs, and a restore puts back what it covers, whatever took it out before it. Without a
@@ -61,6 +68,11 @@ NEIGHBOURS = 16
 COLOURS = ("brightness", "contrast", "saturation", "warmth")  # Colour Adjust's sliders, each -1 to 1
 SH_C0 = 0.28209479177387814  # a gaussian's colour is 0.5 + SH_C0 * f_dc
 LUMA = (0.2126, 0.7152, 0.0722)  # how much each of red, green and blue counts in a colour's lightness
+MAX_COPIES = 50  # a Clone Patch's copies
+MAX_RAISE = 20  # metres a copy is raised or lowered, at most
+COPY_MODES = ("add", "replace")
+MAX_SOURCE_SPLATS = 200_000  # the splats a Clone Patch's source holds, at most
+MAX_COPIED_SPLATS = 2_000_000  # the splats all the copies add, at most
 
 
 class EditsError(Exception):
@@ -116,6 +128,9 @@ def clean(given):
         if kind == "brush":
             out.append(clean_brush(edit, i))
             continue
+        if kind == "clonepatch":
+            out.append(clean_clone(edit, i))
+            continue
         if kind == "colour":
             if any(e["type"] == "colour" for e in out):
                 raise EditsError("The colours can be adjusted only once.")
@@ -147,6 +162,37 @@ def clean(given):
         else:
             raise EditsError(f"Edit {i} is of an unknown kind.")
     return out
+
+
+def clean_clone(edit, i):
+    source = edit.get("source")
+    if not isinstance(source, dict):
+        raise EditsError(f"Edit {i}'s source must be a box.")
+    copies = edit.get("copies")
+    if not isinstance(copies, list) or not 1 <= len(copies) <= MAX_COPIES:
+        raise EditsError(f"Edit {i} must have from 1 to {MAX_COPIES} copies.")
+    clean_copies = []
+    for copy in copies:
+        if not isinstance(copy, dict):
+            raise EditsError(f"Edit {i}'s copies must each have a position.")
+        lift = number(copy.get("raise", 0), f"Edit {i}'s raise")
+        if abs(lift) > MAX_RAISE:
+            raise EditsError(f"Edit {i}'s raise must be from -{MAX_RAISE} to {MAX_RAISE} metres.")
+        if copy.get("mode") not in COPY_MODES:
+            raise EditsError(f"Edit {i}'s copies must each Add or Replace.")
+        clean_copies.append({
+            "position": numbers(copy.get("position"), 3, f"Edit {i}'s copy position"),
+            "turn": number(copy.get("turn", 0), f"Edit {i}'s copy turn") % 360, "raise": lift, "mode": copy["mode"],
+        })  # fmt: skip
+    return {
+        "type": "clonepatch",
+        "source": {
+            "center": numbers(source.get("center"), 3, f"Edit {i}'s source centre"),
+            "size": numbers(source.get("size"), 3, f"Edit {i}'s source size", positive=True),
+            "turn": number(source.get("turn", 0), f"Edit {i}'s source turn") % 360,
+        },
+        "copies": clean_copies,
+    }
 
 
 def clean_view(edit, clean_edit, i):
@@ -201,6 +247,11 @@ def shift(edits, dx, dy):
             edit["center"] = [*move(x, y), z]
         elif edit["type"] == "polygon":
             edit["ring"] = [move(x, y) for x, y in edit["ring"]]
+        elif edit["type"] == "clonepatch":
+            x, y, z = edit["source"]["center"]
+            edit["source"] = {**edit["source"], "center": [*move(x, y), z]}
+            edit["copies"] = [{**copy, "position": [*move(*copy["position"][:2]), copy["position"][2]]}
+                              for copy in edit["copies"]]  # fmt: skip
         elif edit["type"] in ("lasso", "brush"):
             # The same view of the moved scene: the matrix times a translation back by dx, dy (its last column)
             m = list(edit["view"])
@@ -329,13 +380,16 @@ def inside(edit, x, y, z):
     return crop.inside(x, y, [[edit["ring"]]])
 
 
-def keep_mask(rows, edits, floaters=None):
+def keep_mask(rows, edits, floaters=None, keep=None):
     """
     Which of the rows (a chunk of the .ply) the edits keep, in their list's order. floaters: which of the rows are
-    the floaters (from floaters()), taken out where the floaters edit is in the list; None keeps them.
+    the floaters (from floaters()), taken out where the floaters edit is in the list; None keeps them. keep: which
+    the rows start with (changed in place), all of them by default. A Clone Patch removes what its copies in
+    Replace land on; its copies themselves are copies()'.
     """
     x, y, z = (rows[axis].astype(np.float64) for axis in ("x", "y", "z"))
-    keep = np.ones(len(rows), dtype=bool)
+    if keep is None:
+        keep = np.ones(len(rows), dtype=bool)
     for edit in edits:
         if edit["type"] == "colour":
             continue
@@ -343,12 +397,142 @@ def keep_mask(rows, edits, floaters=None):
             if floaters is not None:
                 keep &= ~floaters
             continue
+        if edit["type"] == "clonepatch":
+            for copy in edit["copies"]:
+                if copy["mode"] == "replace":
+                    keep &= ~inside(copy_box(edit, copy), x, y, z)
+            continue
         within = inside(edit, x, y, z)
         if edit.get("restore"):
             keep |= within
         else:
             keep &= within if edit.get("keep", False) else ~within  # a brush has no keep: it removes
     return keep
+
+
+def copy_box(edit, copy):
+    """A Clone Patch copy's box: its source's, its middle where the copy is and turned with it."""
+    x, y, z = copy["position"]
+    source = edit["source"]
+    return {"type": "box", "keep": False, "center": [x, y, z + copy["raise"]], "size": source["size"],
+            "turn": (source["turn"] + copy["turn"]) % 360}  # fmt: skip
+
+
+# A real spherical harmonic band's functions as gsplat, OpenSplat and Spark order and evaluate them (degrees 1 to 3),
+# of unit directions (3, n): a copy's light that changes with the view is turned through them
+def sh_basis(d):
+    x, y, z = d
+    xx, yy, zz = x * x, y * y, z * z
+    return [
+        np.stack([-0.4886025 * y, 0.4886025 * z, -0.4886025 * x]),
+        np.stack([1.0925484 * x * y, -1.0925484 * y * z, 0.3153915 * (2 * zz - xx - yy), -1.0925484 * x * z,
+                  0.5462742 * (xx - yy)]),
+        np.stack([-0.5900436 * y * (3 * xx - yy), 2.8906114 * x * y * z, -0.4570458 * y * (4 * zz - xx - yy),
+                  0.3731763 * z * (2 * zz - 3 * xx - 3 * yy), -0.4570458 * x * (4 * zz - xx - yy),
+                  1.4453057 * z * (xx - yy), -0.5900436 * x * (xx - 3 * yy)]),
+    ]  # fmt: skip
+
+
+def sh_turn(turn):
+    """
+    Each band's matrix that turns its coefficients by turn degrees about the vertical: the coefficients c of a light
+    seen from d become T c, seen the same from d turned. Found exactly by least squares over directions: B(R⁻¹ d) =
+    M B(d) for each band's functions B, so T is M's transpose, whatever the basis' signs.
+    """
+    rng = np.random.default_rng(0)
+    d = rng.normal(size=(3, 64))
+    d /= np.linalg.norm(d, axis=0)
+    t = math.radians(turn)
+    c, s = math.cos(t), math.sin(t)
+    back = np.stack([c * d[0] + s * d[1], -s * d[0] + c * d[1], d[2]])  # R⁻¹ d
+    out = []
+    for at, before in zip(sh_basis(d), sh_basis(back), strict=True):
+        m = np.linalg.lstsq(at.T, before.T, rcond=None)[0].T  # before = m @ at
+        out.append(m.T)
+    return out
+
+
+def turned_copy(rows, edit, copy):
+    """The rows (a record array, copied) moved as a Clone Patch's copy: about the source's middle to the copy's,
+    turned about the vertical, each splat's rotation and spherical harmonics turned with it."""
+    out = np.array(rows, copy=True)
+    names = out.dtype.names
+    t = math.radians(copy["turn"])
+    c, s = math.cos(t), math.sin(t)
+    sx, sy, sz = edit["source"]["center"]
+    px, py, pz = copy["position"]
+    dx, dy = rows["x"].astype(np.float64) - sx, rows["y"].astype(np.float64) - sy
+    out["x"] = px + c * dx - s * dy
+    out["y"] = py + s * dx + c * dy
+    out["z"] = pz + copy["raise"] + rows["z"].astype(np.float64) - sz
+    rot = [f"rot_{i}" for i in range(4)]
+    if all(name in names for name in rot):
+        # The turn about z as a quaternion (cos, 0, 0, sin) of the half angle, times each splat's (w, x, y, z)
+        hc, hs = math.cos(t / 2), math.sin(t / 2)
+        w, x, y, z = (rows[name].astype(np.float64) for name in rot)
+        for name, value in zip(rot, (hc * w - hs * z, hc * x - hs * y, hc * y + hs * x, hc * z + hs * w), strict=True):
+            out[name] = value
+    each = sum(name.startswith("f_rest_") for name in names) // 3
+    first = 0
+    for band, size in zip(sh_turn(copy["turn"]), (3, 5, 7), strict=True):
+        if first + size > each:
+            break
+        for channel in range(3):
+            names_here = [f"f_rest_{first + k + each * channel}" for k in range(size)]
+            if not all(name in names for name in names_here):
+                continue
+            v = band @ np.stack([rows[name].astype(np.float64) for name in names_here])
+            for row, name in zip(v, names_here, strict=True):
+                out[name] = row
+        first += size
+    return out
+
+
+def copies(data, edits, floaters=None, base=None, check=None):
+    """
+    The splats the edits' Clone Patches add (a record array of data's rows, or None for none): for each, the trained
+    splats inside its source that the edits above it keep (and base, when given: a function of rows answering which
+    stay, the task's boundary), copied as each copy, each copy trimmed by the copies after it in Replace and by the
+    edits below. floaters as for keep_mask, over data. check, when given, is called between the steps, and may raise
+    to stop. Raises EditsError past MAX_SOURCE_SPLATS in a source or MAX_COPIED_SPLATS added.
+    """
+    out = []
+    total = 0
+    for k, edit in enumerate(edits):
+        if edit["type"] != "clonepatch":
+            continue
+        box = {"type": "box", "keep": True, **edit["source"]}
+        found = []
+        for first in range(0, len(data), crop.ROWS):
+            if check:
+                check()
+            rows = data[first : first + crop.ROWS]
+            x, y, z = (rows[axis].astype(np.float64) for axis in ("x", "y", "z"))
+            found.append(np.nonzero(inside(box, x, y, z))[0] + first)
+        index = np.concatenate(found) if found else np.zeros(0, dtype=np.int64)
+        if len(index) > MAX_SOURCE_SPLATS:
+            raise EditsError(f"A Clone Patch's source can hold at most {MAX_SOURCE_SPLATS} splats: make its box smaller.")
+        source = np.array(data[index], copy=True)
+        flags = floaters[index] if floaters is not None else None
+        kept = keep_mask(source, edits[:k], flags)
+        if base is not None:
+            kept &= base(source)
+        source = source[kept]
+        flags = flags[kept] if flags is not None else None
+        if not len(source):
+            continue
+        for j, copy in enumerate(edit["copies"]):
+            total += len(source)
+            if total > MAX_COPIED_SPLATS:
+                raise EditsError(f"Clone Patch's copies can add at most {MAX_COPIED_SPLATS} splats: place fewer copies.")
+            if check:
+                check()
+            moved = turned_copy(source, edit, copy)
+            # The copies after it in this Clone Patch, then the edits below
+            later = {**edit, "copies": edit["copies"][j + 1 :]}
+            stay = keep_mask(moved, [later, *edits[k + 1 :]], flags)
+            out.append(moved[stay])
+    return np.concatenate(out) if out else None
 
 
 def strength(edits):

@@ -1869,7 +1869,7 @@ def shown_model(task, trained, work, use_boundary, report=None, use_edits=True, 
             raise edits.EditsError(f"The trained model's floaters could not be found: {str(e) or type(e).__name__}") from None
 
     def cut(rings):
-        counts = {"boundary": 0, "edits": 0}
+        counts = {"boundary": 0, "edits": 0, "copied": 0}
         inside = crop.within(rings) if rings else None
 
         def keep(rows, first):
@@ -1886,14 +1886,23 @@ def shown_model(task, trained, work, use_boundary, report=None, use_edits=True, 
                 kept &= by_edits
             return kept
 
+        def extra(data):
+            if check:
+                check()
+            base = (lambda rows: inside(rows, 0)) if inside else None
+            found = edits.copies(data, shapes, floaters, base, check)
+            if found is not None:
+                counts["copied"] = len(found)
+            return found
+
         try:
-            kept, total = crop.crop_ply(trained, dest, keep, change)
+            kept, total = crop.crop_ply(trained, dest, keep, change, extra if any(e["type"] == "clonepatch" for e in shapes) else None)
         except (ValueError, KeyError) as e:
             raise TrainingError(f"The trained model could not be cut: {e}") from None
         return kept, total, counts
 
     if not rings and not shapes:
-        return trained, {"boundary": None, "edits": None, "made_with": made_with}
+        return trained, {"boundary": None, "edits": None, "copied": None, "made_with": made_with}
     if report:
         report("Applying the edits" if shapes else "Cropping to the task's boundary")
     kept, total, counts = cut(rings)
