@@ -1,0 +1,16 @@
+# The legacy splat node (GTX 10 series and other GPUs before Turing) without node/splatnode.sh: compose.yml's node with
+# the legacy image, given after it:
+#   SPLATNODE_TOKEN=<a secret> docker compose -f node/compose.yml -f node/compose.legacy.yml up -d          # published
+#   SPLATNODE_TOKEN=<a secret> docker compose -f node/compose.yml -f node/compose.legacy.yml up -d --build  # compiled
+# The build arguments are node/legacy.args's (a test in node/tests keeps them the same): change both together.
+services:
+  splat-node:
+    image: ghcr.io/winuxnomacs/splatme-node-legacy:${SPLATNODE_VERSION:-latest}
+    build:
+      args:
+        VARIANT: "legacy"
+        DEVEL_IMAGE: "nvidia/cuda:12.6.3-devel-ubuntu24.04@sha256:392c0df7b577ecae17a17f6ba7f2009c217bb4422f8431c053ae9af61a8c148a"
+        BASE_IMAGE: "nvidia/cuda:12.6.3-base-ubuntu24.04@sha256:c87e78933f4c16e3272123bf2f75537306596d0fbaa395a29696a22786e5ee0e"
+        LIBTORCH_URL: "https://download.pytorch.org/libtorch/cu126/libtorch-cxx11-abi-shared-with-deps-2.7.1%2Bcu126.zip"
+        LIBTORCH_SHA256: "4a7ffb0c0f6c3b02fb14e7790143dfb2fbb2973c41f107357da57bcddd196077"
+        CUDA_ARCHS: "60;61;70"

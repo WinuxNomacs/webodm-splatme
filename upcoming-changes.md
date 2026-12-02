@@ -5519,9 +5519,11 @@ Docs: The Splat Node (Trainers, Older GPUs), the changelog.
     for the legacy node and gives `upgrade` once its `.env` names the standard image, also from `/info` without
     `nvidia-smi`.
 - P3 dropped (the user, 2026-12-02): the GTX 1080's training time is the older machine's, not a problem to solve.
-- P4. `node/compose.yml` (a node without the script) runs only the standard image. A legacy one needs the image
-  named, and `--build` would need `legacy.args`: a variable for the image, with `--build` documented as the
-  standard image only, or a second compose file. Small, docs included.
+- P4, built (the user asked, 2026-12-02; branch `compose-legacy`): `node/compose.legacy.yml`, given after
+  `compose.yml`, runs the legacy node without the script: the published `splatme-node-legacy`, or with `--build`
+  the same image from `legacy.args`'s arguments, which it repeats (a test in `node/tests` keeps them equal; the
+  comment in `legacy.args` says so). Live on the GTX 1080: `--build` built it from the cache and `/info` said
+  `variant: legacy`, compute capability 6.1. Docs: The Splat Node's "Without the script".
 - P5. The upgrade's move (fix 2) checked live after the release, on a GTX 10: 0.5.0's `splatnode.sh` installs the
   standard node, the new one upgrades it to the legacy image and a training follows. Could join the `release-check`
   skill for releases that change the node's images.

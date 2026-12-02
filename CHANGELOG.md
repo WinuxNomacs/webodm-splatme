@@ -23,7 +23,8 @@ Works on WebODM 4.0.0 and later again (0.5.0 asked for 4.0.1, which nothing in i
   (`--trainer opensplat-legacy`). The install refuses an image the GPU can't run before downloading it, and a
   training that fails for that reason says which node to install. `splatnode.sh upgrade` moves a node installed on
   such a GPU before (on the standard image, which can't train there) to the legacy image, and `status` says when a
-  node needs it. Splat node 0.3.1; SplatMe still works with 0.2.0 and later.
+  node needs it. Without the script, `node/compose.legacy.yml` runs it from a checkout. Splat node 0.3.1; SplatMe
+  still works with 0.2.0 and later.
 - **The splat node's error messages**: a driver too old for the node's CUDA is named as such: `splatnode.sh install`
   and `upgrade` check it before downloading the image, and a training says so too (Docker Desktop lets such a node
   start). A training that fails in CUDA gives CUDA's own reason instead of the last line of its stack trace.
