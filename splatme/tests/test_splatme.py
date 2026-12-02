@@ -4063,12 +4063,13 @@ class TestClonePatchOnSplats(BootTestCase):
         self.assertEqual(moved["source"]["center"], [101, 202, 3])
         self.assertEqual(moved["copies"][0]["position"], [110, 220, 3])
         self.assertEqual(clean["source"]["center"], [1, 2, 3])  # the stored one is not changed
+        self.assertEqual(edits.clean([{**edit, "copies": []}])[0]["copies"], [])  # its source set up, no copy yet
         good = ((0, 0, 0), 0, 0, "add")
         for bad, reason in [
             ({**edit, "source": None}, "source must be a box"),
             ({**edit, "source": {**edit["source"], "size": [1, 0, 1]}}, "size must be more than 0"),
-            ({**edit, "copies": []}, "from 1 to 50 copies"),
-            (self.clone((0, 0, 0), (1, 1, 1), [good] * 51), "from 1 to 50 copies"),
+            ({**edit, "copies": None}, "at most 50 copies"),
+            (self.clone((0, 0, 0), (1, 1, 1), [good] * 51), "at most 50 copies"),
             (self.clone((0, 0, 0), (1, 1, 1), [((0, 0, 0), 0, 0, "blend")]), "Add or Replace"),
             (self.clone((0, 0, 0), (1, 1, 1), [((0, 0), 0, 0, "add")]), "position must be 3 numbers"),
             (self.clone((0, 0, 0), (1, 1, 1), [((0, 0, 0), 0, 21, "add")]), "raise must be from -20 to 20"),

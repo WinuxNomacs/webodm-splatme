@@ -169,8 +169,9 @@ def clean_clone(edit, i):
     if not isinstance(source, dict):
         raise EditsError(f"Edit {i}'s source must be a box.")
     copies = edit.get("copies")
-    if not isinstance(copies, list) or not 1 <= len(copies) <= MAX_COPIES:
-        raise EditsError(f"Edit {i} must have from 1 to {MAX_COPIES} copies.")
+    # None while its source is set up, before the first copy is placed
+    if not isinstance(copies, list) or len(copies) > MAX_COPIES:
+        raise EditsError(f"Edit {i} must have at most {MAX_COPIES} copies.")
     clean_copies = []
     for copy in copies:
         if not isinstance(copy, dict):

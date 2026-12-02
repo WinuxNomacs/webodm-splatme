@@ -18,6 +18,10 @@
 //            task/<id>/floaters) and the page hides by their numbers
 //   colour   {type: "colour", brightness, contrast, saturation, warmth} (each -1 to 1, 0 for no change), at most one,
 //            no keep: the whole model's colours (colourMatrix, as edits.colour_matrix)
+//   clonepatch  {type: "clonepatch", source: {center, size, turn} (a box), copies: [{position, turn, raise, mode}]}:
+//            the trained splats in the source that the edits above keep, copied, each copy's middle moved from the
+//            source's to position and up by raise, turned by turn about the vertical; mode "replace" first removes
+//            what its box (copyBox) lands on, "add" nothing. The edits below act on the copies (splatCopies).
 
 export const MAX_EDITS = 200;
 export const MAX_CORNERS = 2000;
@@ -31,6 +35,11 @@ export const STRENGTHS = [["light", "Light"], ["medium", "Medium"], ["strong", "
 // Colour Adjust's sliders: the edit's field and its name in the panel
 export const COLOURS = [["brightness", "Brightness"], ["contrast", "Contrast"], ["saturation", "Saturation"], ["warmth", "Warmth"]];
 const LUMA = [0.2126, 0.7152, 0.0722];
+// Clone Patch on the splats: as edits.py's MAX_COPIES, MAX_SOURCE_SPLATS, MAX_COPIED_SPLATS and MAX_RAISE
+export const MAX_SPLAT_COPIES = 50;
+export const MAX_SOURCE_SPLATS = 200000;
+export const MAX_COPIED_SPLATS = 2000000;
+export const MAX_COPY_RAISE = 20;
 
 export function insideBox(box, x, y, z){
     const turn = box.turn * Math.PI / 180;
@@ -165,21 +174,81 @@ export function boundaryMask(xs, ys, shapes){
 // Which splats the edits keep (1) or remove (0), for centres given as three arrays; into out when given; of those
 // base keeps when given (the boundary's); less the splats numbered in floaters when given (the server's answer for
 // the edits' floaters)
-export function keepMask(xs, ys, zs, edits, out, base, floaters){
+export function keepMask(xs, ys, zs, edits, out, base, floaters, clones){
     const n = xs.length;
     const keep = out || new Uint8Array(n);
     if (base) keep.set(base);
     else keep.fill(1);
     // In the list's order, as edits.keep_mask: the floaters where their edit is, a restore after what it puts back
-    for (const edit of edits){
-        if (edit.type === "colour") continue;
+    edits.forEach((edit, index) => {
+        if (edit.type === "colour") return;
         if (edit.type === "floaters"){
             if (floaters) for (const i of floaters) if (i >= 0 && i < n) keep[i] = 0;
-            continue;
+            return;
+        }
+        if (edit.type === "clonepatch"){
+            // clones, when given, gets what each Clone Patch copies: the splats kept so far inside its source
+            if (clones){
+                const box = {type: "box", ...edit.source}, source = [];
+                for (let i = 0; i < n; i++) if (keep[i] && insideBox(box, xs[i], ys[i], zs[i])) source.push(i);
+                clones.push({index, source: Int32Array.from(source)});
+            }
+            for (const copy of edit.copies) if (copy.mode === "replace") applyShape(xs, ys, zs, copyBox(edit, copy), keep, base);
+            return;
         }
         applyShape(xs, ys, zs, edit, keep, base);
-    }
+    });
     return keep;
+}
+
+// A Clone Patch copy's box: its source's, its middle where the copy is, turned with it (edits.copy_box)
+export function copyBox(edit, copy){
+    const [x, y, z] = copy.position;
+    return {type: "box", keep: false, center: [x, y, z + copy.raise], size: edit.source.size,
+        turn: ((edit.source.turn + copy.turn) % 360 + 360) % 360};
+}
+
+// Where a copy puts its source's splats (edits.turned_copy): apply(x, y, z) moves one; turn (radians about the
+// vertical) and offset place a mesh of the source's splats, in their own places, as the copy
+export function copyPlace(edit, copy){
+    const t = copy.turn * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+    const [sx, sy, sz] = edit.source.center, [px, py, pz] = copy.position, lift = copy.raise;
+    return {
+        turn: t,
+        offset: [px - (c * sx - s * sy), py - (s * sx + c * sy), pz + lift - sz],
+        apply: (x, y, z) => [px + c * (x - sx) - s * (y - sy), py + s * (x - sx) + c * (y - sy), pz + lift + z - sz],
+    };
+}
+
+// Each Clone Patch's copies and which of their splats stay (edits.copies): clones from keepMask; for each, its edit's
+// index, its source (the splats' numbers) and its copies, each {copy, keep} (keep: a 1 or 0 for each of the source's
+// splats), trimmed by the copies after it in Replace and by the edits below. floaters as for keepMask.
+export function splatCopies(xs, ys, zs, edits, clones, floaters){
+    const floating = floaters && floaters.length ? new Set(floaters) : null;
+    return clones.map(({index, source}) => {
+        const edit = edits[index], m = source.length;
+        const local = floating ? Array.from(source.keys()).filter(p => floating.has(source[p])) : null;
+        const copies = edit.copies.map((copy, j) => {
+            const place = copyPlace(edit, copy);
+            const mx = new Float64Array(m), my = new Float64Array(m), mz = new Float64Array(m);
+            for (let p = 0; p < m; p++){
+                const i = source[p];
+                [mx[p], my[p], mz[p]] = place.apply(xs[i], ys[i], zs[i]);
+            }
+            const later = [{...edit, copies: edit.copies.slice(j + 1)}, ...edits.slice(index + 1)];
+            return {copy, keep: keepMask(mx, my, mz, later, new Uint8Array(m), null, local)};
+        });
+        return {index, source, copies};
+    });
+}
+
+// A new Clone Patch's source: a cube on what is in the middle of the view (view: {point, span}), a third of the
+// view's height a side (from 10 cm to the model's width), or a tenth of the model's width over its middle; no copies yet
+export function newCloneSource(frame, view){
+    const widest = Math.max(frame.size[0], frame.size[1]);
+    const side = view ? Math.min(Math.max(view.span / 3, 0.1), widest) : widest / 10;
+    const center = view ? view.point : frame.center;
+    return {type: "clonepatch", source: {center: center.map(round), size: [side, side, side].map(round), turn: 0}, copies: []};
 }
 
 // One shape or brush on keep, in place, as keepMask applies each: a removing shape takes out what it covers, a
