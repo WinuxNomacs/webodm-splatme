@@ -20,8 +20,8 @@ None open.
    here as far as an RTX 50 allows; waiting on a tester's training on a GTX 10, which the release needs. See "31. A
    legacy splat node for GTX 10 series GPUs".
 1. The splats' Clone Patch (E1 on the splats, built 2026-12-01, branch `splat-clone`): a source box, copies
-   placed by clicking, Add or Replace. See "32. Clone Patch on the splats". Open: where a copy is anchored
-   (below). The Clone Patch selection could also
+   placed by clicking, Add or Replace. See "32. Clone Patch on the splats". Anchored at the source splats'
+   median height (the user, 2026-12-01; branch `clone-anchor`). The Clone Patch selection could also
    serve the other shape tools (the user's decision 2026-11-29, a later phase).
 
 Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix with Straighten's), AF
@@ -5430,6 +5430,10 @@ exactly the splats the page's rule gives (210,590 and 226,738 on two runs, the b
 roof edge and the patch is the driveway beside it, the driveway lies 4 m below the box's middle, and a copy clicked
 onto the lawn puts its driveway 4 m under the lawn (its bushes poke through). The rule says to put the box's middle
 on the patch's surface (the panel says so); another anchor (the source splats' median height, say) would forgive it.
+**Decided (the user, 2026-12-01):** copies anchor at the median height of the source's splats, found when a placing
+session starts and kept in the edit (`source.anchor`), so placed copies hold still; the box's centre's height when
+left out. Built on branch `clone-anchor` (`edits.anchor_height`, `editShapes.sourceHeight`, the viewer's
+`sourceHeight`, Editor's `startCopying`); tests in both suites, seen failing first.
 
 **First, a spike:** does Spark show a turned copy's view-dependent colour right (its SH turned with the object, or
 not), and how long does a copy's preview take on the check task's 216,865 splats.

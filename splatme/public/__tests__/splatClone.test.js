@@ -1,4 +1,4 @@
-import { keepMask, splatCopies, copyBox, copyPlace, newCloneSource, MAX_SPLAT_COPIES } from '../editShapes';
+import { keepMask, splatCopies, copyBox, copyPlace, newCloneSource, sourceHeight, MAX_SPLAT_COPIES } from '../editShapes';
 
 // Clone Patch on Edit Splats: the same rule as edits.py's copies() and keep_mask (TestClonePatchOnSplats)
 const clone = (center, size, copies, turn = 0) => ({type: "clonepatch", source: {center, size, turn},
@@ -19,6 +19,16 @@ describe("Clone Patch on the splats", () => {
         const moved = [0, 1].map(i => place.apply(xs[i], ys[i], zs[i]).map(v => Math.round(v * 1e5) / 1e5));
         expect(moved).toEqual([[10, 19.5, 3.25], [10, 20.5, 3.75]]);
         expect(Array.from(found[0].copies[0].keep)).toEqual([1, 1]);
+    });
+
+    test("a copy is anchored at its source's height, its box going with it", () => {
+        const edit = clone([0.5, 0, 4], [2, 2, 10], [[[10, 20, 3], 0, 0.25, "replace"]]);
+        edit.source.anchor = 0.25;
+        expect(copyPlace(edit, edit.copies[0]).apply(1, 0, 0.5).map(v => Math.round(v * 1e5) / 1e5)).toEqual([10.5, 20, 3.5]);
+        expect(copyBox(edit, edit.copies[0]).center).toEqual([10, 20, 7]);
+        expect(sourceHeight(Float64Array.from([0, 0, 0, 0]), Float64Array.from([0, 0, 0, 0]), Float64Array.from([5, 1, 2, 9]), Int32Array.from([0, 1, 2]))).toBe(2);
+        expect(sourceHeight(Float64Array.from([0, 0]), Float64Array.from([0, 0]), Float64Array.from([1, 3]), Int32Array.from([0, 1]))).toBe(2);
+        expect(sourceHeight(null, null, null, Int32Array.from([]))).toBeNull();
     });
 
     test("replace removes what was under a copy and add keeps it", () => {

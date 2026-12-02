@@ -18,10 +18,12 @@
 //            task/<id>/floaters) and the page hides by their numbers
 //   colour   {type: "colour", brightness, contrast, saturation, warmth} (each -1 to 1, 0 for no change), at most one,
 //            no keep: the whole model's colours (colourMatrix, as edits.colour_matrix)
-//   clonepatch  {type: "clonepatch", source: {center, size, turn} (a box), copies: [{position, turn, raise, mode}]}:
-//            the trained splats in the source that the edits above keep, copied, each copy's middle moved from the
-//            source's to position and up by raise, turned by turn about the vertical; mode "replace" first removes
-//            what its box (copyBox) lands on, "add" nothing. The edits below act on the copies (splatCopies).
+//   clonepatch  {type: "clonepatch", source: {center, size, turn, anchor} (a box; anchor: the height its copies are
+//            placed by, the median of its splats' (sourceHeight) when the copies were placed, the centre's when left
+//            out), copies: [{position, turn, raise, mode}]}: the trained splats in the source that the edits above
+//            keep, copied, each copy's anchor (the centre across, at that height) moved to position and up by raise,
+//            turned by turn about the vertical; mode "replace" first removes what its box (copyBox) lands on, "add"
+//            nothing. The edits below act on the copies (splatCopies).
 
 export const MAX_EDITS = 200;
 export const MAX_CORNERS = 2000;
@@ -202,9 +204,12 @@ export function keepMask(xs, ys, zs, edits, out, base, floaters, clones){
 }
 
 // A Clone Patch copy's box: its source's, its middle where the copy is, turned with it (edits.copy_box)
+function anchorHeight(edit){
+    return edit.source.anchor !== undefined && edit.source.anchor !== null ? edit.source.anchor : edit.source.center[2];
+}
 export function copyBox(edit, copy){
     const [x, y, z] = copy.position;
-    return {type: "box", keep: false, center: [x, y, z + copy.raise], size: edit.source.size,
+    return {type: "box", keep: false, center: [x, y, z + copy.raise + edit.source.center[2] - anchorHeight(edit)], size: edit.source.size,
         turn: ((edit.source.turn + copy.turn) % 360 + 360) % 360};
 }
 
@@ -212,12 +217,20 @@ export function copyBox(edit, copy){
 // vertical) and offset place a mesh of the source's splats, in their own places, as the copy
 export function copyPlace(edit, copy){
     const t = copy.turn * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
-    const [sx, sy, sz] = edit.source.center, [px, py, pz] = copy.position, lift = copy.raise;
+    const [sx, sy] = edit.source.center, sz = anchorHeight(edit), [px, py, pz] = copy.position, lift = copy.raise;
     return {
         turn: t,
         offset: [px - (c * sx - s * sy), py - (s * sx + c * sy), pz + lift - sz],
         apply: (x, y, z) => [px + c * (x - sx) - s * (y - sy), py + s * (x - sx) + c * (y - sy), pz + lift + z - sz],
     };
+}
+
+// The median height of the splats numbered in source (null for none): where a Clone Patch's copies are anchored
+export function sourceHeight(xs, ys, zs, source){
+    if (!source.length) return null;
+    const heights = Float64Array.from(source, i => zs[i]).sort();
+    const half = heights.length >> 1;
+    return round(heights.length % 2 ? heights[half] : (heights[half - 1] + heights[half]) / 2);
 }
 
 // Each Clone Patch's copies and which of their splats stay (edits.copies): clones from keepMask; for each, its edit's
