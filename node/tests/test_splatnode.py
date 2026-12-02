@@ -312,7 +312,7 @@ class TestSplatNode(NodeTestCase):
         self.assertEqual(info["trainer"], "OpenSplat 9.9.9")
         self.assertEqual(info["options"]["steps"], {"min": 1, "max": 200000, "default": 7000})
         self.assertEqual(info["trainer_kind"], "opensplat")
-        self.assertEqual(info["supports"], {"masks": True, "continue": True})
+        self.assertEqual(info["supports"], {"masks": True, "continue": True, "gpu": True})
 
     def test_a_gpu_the_image_has_no_code_for_is_named_however_long_the_stack_trace_after_it(self):
         os.environ["FAKE_TRAINER"] = "nokernel"
@@ -741,7 +741,7 @@ class TestFailures(NodeTestCase):
     def test_info_answers_at_once_while_nvidia_smi_is_slow_under_a_training(self):
         node = self.server.node
         reading = {"name": "GPU", "memory_total": 8000, "memory_used": 100}
-        self.patch(splatnode, "gpu_info", lambda: dict(reading))
+        self.patch(splatnode, "gpu_info", lambda: [dict(reading)])
         self.assertEqual(self.request("GET", "/info")[1]["gpu"], reading)  # idle: asked at once
         os.environ["FAKE_TRAINER"] = "slow"
         job = self.create("steps=100")
@@ -762,10 +762,66 @@ class TestFailures(NodeTestCase):
             time.sleep(0.05)
         self.assertEqual(self.request("GET", "/info")[1]["gpu"], reading)
 
+    TWO_GPUS = (
+        {"index": 0, "uuid": "GPU-aaaaaaaa-0000-0000-0000-000000000000", "name": "NVIDIA GeForce GTX 1080",
+         "memory_total": 8192, "memory_used": 300, "compute_cap": "6.1"},
+        {"index": 1, "uuid": "GPU-bbbbbbbb-0000-0000-0000-000000000000", "name": "NVIDIA GeForce RTX 3060",
+         "memory_total": 12288, "memory_used": 200, "compute_cap": "8.6"},
+    )
+
+    def test_info_lists_every_gpu_and_whether_the_image_runs_on_it(self):
+        self.patch(splatnode, "gpu_info", lambda: [dict(g) for g in self.TWO_GPUS])
+        info = self.request("GET", "/info")[1]
+        self.assertEqual([(g["uuid"], g["compatible"]) for g in info["gpus"]],
+                         [(self.TWO_GPUS[0]["uuid"], False), (self.TWO_GPUS[1]["uuid"], True)])
+        self.assertEqual(info["gpu"], self.TWO_GPUS[1])  # the one a job would train on: the first that fits
+        self.assertTrue(info["supports"]["gpu"])
+
+    def job_log(self, query):
+        job = self.wait(self.create(query)["id"])
+        self.assertEqual(job["state"], "completed", job)
+        return self.request("GET", "/jobs/{}/log".format(job["id"]))[1].decode()
+
+    def test_with_several_gpus_a_job_trains_on_the_first_its_image_runs_on(self):
+        self.patch(splatnode, "gpu_info", lambda: [dict(g) for g in self.TWO_GPUS])
+        log = self.job_log("steps=20")
+        self.assertIn("CUDA_VISIBLE_DEVICES=" + self.TWO_GPUS[1]["uuid"], log)
+        self.assertIn("Training on GPU 1, NVIDIA GeForce RTX 3060 (automatic: the first GPU this node's image runs on)", log)
+
+    def test_a_job_given_a_gpu_trains_on_it(self):
+        third = dict(self.TWO_GPUS[1], index=2, uuid="GPU-cccccccc-0000-0000-0000-000000000000", name="NVIDIA RTX A4000")
+        self.patch(splatnode, "gpu_info", lambda: [dict(g) for g in self.TWO_GPUS] + [dict(third)])
+        log = self.job_log("steps=20&gpu=" + third["uuid"])
+        self.assertIn("CUDA_VISIBLE_DEVICES=" + third["uuid"], log)
+        self.assertIn("(the GPU given to this node)", log)
+
+    def test_a_gpu_given_that_is_gone_or_does_not_fit_is_replaced_by_automatic(self):
+        self.patch(splatnode, "gpu_info", lambda: [dict(g) for g in self.TWO_GPUS])
+        for given in ("GPU-dddddddd-0000-0000-0000-000000000000", self.TWO_GPUS[0]["uuid"]):  # gone; a GTX 10 here
+            log = self.job_log("steps=20&gpu=" + given)
+            self.assertIn("CUDA_VISIBLE_DEVICES=" + self.TWO_GPUS[1]["uuid"], log)
+            self.assertIn(f"automatic: the GPU given to this node ({given}) is not one it can use here", log)
+
+    def test_the_legacy_node_trains_on_the_gtx_10_beside_a_newer_gpu(self):
+        self.patch(splatnode, "VARIANT", "legacy")
+        self.patch(splatnode, "gpu_info", lambda: [dict(g) for g in self.TWO_GPUS])
+        self.assertIn("CUDA_VISIBLE_DEVICES=" + self.TWO_GPUS[0]["uuid"], self.job_log("steps=20"))
+
+    def test_with_one_gpu_the_trainer_finds_it_itself_as_before(self):
+        self.patch(splatnode, "gpu_info", lambda: [dict(self.TWO_GPUS[1])])
+        log = self.job_log("steps=20&gpu=" + self.TWO_GPUS[1]["uuid"])
+        self.assertNotIn("CUDA_VISIBLE_DEVICES", log)
+        self.assertNotIn("Training on GPU", log)
+
+    def test_a_gpu_that_is_not_a_uuid_is_refused(self):
+        response, answer = self.request("POST", "/jobs?steps=20&gpu=1", body=training_zip())
+        self.assertEqual(response.status, 400)
+        self.assertIn("GPU's UUID", answer["error"])
+
     def test_a_node_whose_gpu_stops_answering_while_idle_says_it_has_none(self):
         node = self.server.node
         self.patch(splatnode, "GPU_REFRESH", 0)
-        self.patch(splatnode, "gpu_info", lambda: {"name": "GPU", "memory_total": 8000, "memory_used": 100})
+        self.patch(splatnode, "gpu_info", lambda: [{"name": "GPU", "memory_total": 8000, "memory_used": 100}])
         self.assertEqual(self.request("GET", "/info")[1]["gpu"]["name"], "GPU")
         self.patch(splatnode, "gpu_info", lambda: 1 / 0)  # a reading that raises is logged, never the end of the thread or the answer
         for _ in range(100):
@@ -1024,17 +1080,30 @@ class TestGpuInfo(unittest.TestCase):
         self.addCleanup(setattr, splatnode.subprocess, "run", original)
         return splatnode.gpu_info(), calls
 
-    def test_the_reading_has_the_gpus_compute_capability(self):
-        reading, _ = self.run_with(["NVIDIA GeForce GTX 1080, 8192, 300, 6.1\n"])
-        self.assertEqual(reading, {"name": "NVIDIA GeForce GTX 1080", "memory_total": 8192, "memory_used": 300,
-                                   "compute_cap": "6.1"})
+    def test_the_reading_has_every_gpu_with_its_uuid_and_compute_capability(self):
+        reading, _ = self.run_with([("0, GPU-8a535f65-8106-f04c-b4fc-e4c5a3716f27, NVIDIA GeForce GTX 1080, 8192, 300, 6.1\n"
+                                     "1, GPU-bbbbbbbb-0000-0000-0000-000000000000, NVIDIA RTX A4000, Laptop, 16384, 10, 8.6\n")])
+        self.assertEqual(reading, [
+            {"index": 0, "uuid": "GPU-8a535f65-8106-f04c-b4fc-e4c5a3716f27", "name": "NVIDIA GeForce GTX 1080",
+             "memory_total": 8192, "memory_used": 300, "compute_cap": "6.1"},
+            {"index": 1, "uuid": "GPU-bbbbbbbb-0000-0000-0000-000000000000", "name": "NVIDIA RTX A4000, Laptop",
+             "memory_total": 16384, "memory_used": 10, "compute_cap": "8.6"},
+        ])
 
     def test_an_nvidia_smi_without_compute_cap_still_gives_the_name_and_memory(self):
         refused = subprocess.CalledProcessError(2, "nvidia-smi", stderr='Field "compute_cap" is not a valid field')
-        reading, calls = self.run_with([refused, "NVIDIA GeForce GTX 1080, 8192, 300\n"])
-        self.assertEqual(reading, {"name": "NVIDIA GeForce GTX 1080", "memory_total": 8192, "memory_used": 300,
-                                   "compute_cap": None})
+        reading, calls = self.run_with([refused, "0, GPU-8a535f65-8106-f04c-b4fc-e4c5a3716f27, NVIDIA GeForce GTX 1080, 8192, 300\n"])
+        self.assertEqual(reading, [{"index": 0, "uuid": "GPU-8a535f65-8106-f04c-b4fc-e4c5a3716f27",
+                                    "name": "NVIDIA GeForce GTX 1080", "memory_total": 8192, "memory_used": 300,
+                                    "compute_cap": None}])
         self.assertEqual(len(calls), 2)
+
+    def test_the_image_fits_its_own_gpus_and_one_that_cannot_say(self):
+        variant = splatnode.VARIANT
+        self.addCleanup(setattr, splatnode, "VARIANT", variant)
+        for splatnode.VARIANT, fits in ((None, {"6.1": False, "7.0": False, "7.5": True, "12.0": True, None: True}),
+                                        ("legacy", {"5.2": False, "6.1": True, "7.0": True, "7.5": False, None: True})):
+            self.assertEqual({cap: splatnode.gpu_fits({"compute_cap": cap}) for cap in fits}, fits)
 
 
 
@@ -1153,7 +1222,7 @@ class TestLichtFeld(NodeTestCase):
 
     def test_info_names_lichtfeld_and_its_options_kinds(self):
         info = self.request("GET", "/info")[1]
-        self.assertEqual((info["trainer_kind"], info["supports"]), ("lichtfeld", {"masks": True, "continue": True}))
+        self.assertEqual((info["trainer_kind"], info["supports"]), ("lichtfeld", {"masks": True, "continue": True, "gpu": True}))
         self.assertEqual(info["options"]["strategy"], {"choices": ["mrnf", "mcmc", "igs+"], "default": None})
         self.assertEqual(info["options"]["exposure_correction"], {"type": "bool", "default": None})
         self.assertEqual(info["options"]["max_gaussians"], {"min": 1000, "max": 50000000, "default": None})
@@ -1287,11 +1356,13 @@ case "$*" in
 esac
 exit 1
 """
-    # Asked for the compute capability, FAKE_HOST_CAP; with no arguments, its header (the driver's CUDA version,
+    # Asked for the compute capability, FAKE_HOST_CAP (one a line, a GPU each); for each GPU's index, compute
+    # capability and name, FAKE_HOST_GPUS; with no arguments, its header (the driver's CUDA version,
     # FAKE_HOST_CUDA: 13.0 unless set, none when "-"), as the real one prints it
     NVIDIA_SMI = """#!/bin/sh
 echo "nvidia-smi $*" >> "$FAKE_LOG"
 [ -n "$FAKE_HOST_CAP" ] || { echo "NVIDIA-SMI has failed" >&2; exit 9; }
+case "$*" in *index,compute_cap,name*) printf '%b' "$FAKE_HOST_GPUS"; exit 0 ;; esac
 if [ -z "$*" ]; then
     cuda="${FAKE_HOST_CUDA:-13.0}"
     [ "$cuda" = - ] && cuda="" || cuda="CUDA Version: $cuda"
@@ -1427,6 +1498,22 @@ echo "$FAKE_HOST_CAP"
         self.assertNotIn("CUDA up to", said)
         self.assertIn("pull ghcr.io/winuxnomacs/splatme-node-legacy:latest", calls)
 
+    def test_beside_a_gtx_10_a_newer_gpu_gets_the_standard_image(self):
+        _, said, calls = self.install(host_cap="6.1\n8.6")
+        self.assertNotIn("legacy node", said)
+        self.assertIn("pull ghcr.io/winuxnomacs/splatme-node:latest", calls)
+
+    def test_a_trainer_asked_for_is_taken_when_one_of_the_gpus_runs_it(self):
+        for trainer, image in (("opensplat-legacy", "splatme-node-legacy"), ("lichtfeld", "splatme-node-lichtfeld")):
+            _, said, calls = self.install("--trainer", trainer, host_cap="8.6\n6.1")
+            self.assertNotIn("needs", said)
+            self.assertIn(f"pull ghcr.io/winuxnomacs/{image}:latest", calls)
+
+    def test_a_trainer_no_gpu_runs_is_still_refused(self):
+        code, said, _ = self.install("--trainer", "lichtfeld", host_cap="6.1\n6.1")
+        self.assertNotEqual(code, 0)
+        self.assertIn("LichtFeld Studio needs a GTX 16", said)
+
     def test_without_any_reading_the_install_goes_on_with_the_standard_image(self):
         _, said, _ = self.install(host_cap="", container_cap="")
         self.assertIn("GTX 1080", said)  # past the GPU check, to the next step
@@ -1487,6 +1574,11 @@ class TestUpgradeMovesToTheImageTheGpuNeeds(unittest.TestCase):
         self.assertFalse(any(c.startswith(("pull ", "compose -p")) for c in calls), calls)
         self.assertEqual(written["SPLATNODE_IMAGE"], "ghcr.io/winuxnomacs/splatme-node:latest")
 
+    def test_a_standard_node_beside_a_gtx_10_stays_standard(self):
+        said, _, written = self.upgrade("ghcr.io/winuxnomacs/splatme-node:latest", "opensplat", "6.1\n8.6")
+        self.assertNotIn("moves", said)
+        self.assertEqual(written["SPLATNODE_TRAINER_KIND"], "opensplat")
+
     def test_lichtfeld_on_a_gtx_10_is_told_to_reinstall(self):
         said, _, written = self.upgrade("ghcr.io/winuxnomacs/splatme-node-lichtfeld:latest", "lichtfeld", "6.1")
         self.assertIn("LichtFeld Studio does not run on this GPU", said)
@@ -1518,6 +1610,10 @@ class TestStatusSaysWhenTheImageDoesNotRunOnTheGpu(unittest.TestCase):
             said = self.status(image, kind, cap)
             self.assertNotIn("compute capability", said)
             shutil.rmtree(self.env["SPLATNODE_DIR"])
+
+    def test_a_legacy_node_beside_a_newer_gpu_says_nothing_of_it(self):
+        said = self.status("ghcr.io/winuxnomacs/splatme-node-legacy:latest", "opensplat-legacy", "8.6\n6.1")
+        self.assertNotIn("compute capability", said)
 
     def test_an_image_pinned_to_a_version_is_told_to_reinstall(self):
         said = self.status("ghcr.io/winuxnomacs/splatme-node:0.3.0", "opensplat", "6.1")
@@ -1563,3 +1659,53 @@ class TestComposeLegacyMatchesItsArgs(unittest.TestCase):
         found = dict(re.findall(r'^        ([A-Z0-9_]+): "([^"]*)"$', args, re.MULTILINE))
         self.assertEqual(found, wanted)
         self.assertIn("    image: ghcr.io/winuxnomacs/splatme-node-legacy:${SPLATNODE_VERSION:-latest}\n", text)
+
+
+class TestInstallOnSeveralGpus(unittest.TestCase):
+    """An install run to its end with the stand-ins (and a curl that answers as the node): the compose file gives the
+    node every GPU, and on a machine of mixed GPUs the install names the node the others need."""
+
+    SCRIPT, DOCKER, NVIDIA_SMI = (getattr(TestInstallPicksTheImageForTheGpu, n) for n in ("SCRIPT", "DOCKER", "NVIDIA_SMI"))
+    CURL = """#!/bin/sh
+cat > /dev/null
+echo '{"version": "0.3.1", "trainer": "OpenSplat 1.2.2"}'
+"""
+
+    def setUp(self):
+        TestInstallPicksTheImageForTheGpu.setUp(self)
+        path = os.path.join(self.tmp, "bin", "curl")
+        with open(path, "w") as f:
+            f.write(self.CURL)
+        os.chmod(path, 0o755)
+        # compose up succeeds: the docker stand-in answers it
+        with open(os.path.join(self.tmp, "bin", "docker")) as f:
+            body = f.read()
+        with open(os.path.join(self.tmp, "bin", "docker"), "w") as f:
+            f.write(body.replace('case "$*" in\n', 'case "$*" in\n    "compose "*" up -d") exit 0 ;;\n', 1))
+
+    def install(self, *args, caps, gpus):
+        env = dict(self.env, FAKE_HOST_CAP=caps, FAKE_CONTAINER_CAP="", FAKE_HOST_GPUS=gpus)
+        done = subprocess.run(["bash", self.SCRIPT, "install", "--standalone", *args], check=False, env=env,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        with open(os.path.join(self.env["SPLATNODE_DIR"], "compose.yml")) as f:
+            return done.stdout + done.stderr, f.read()
+
+    def test_the_node_gets_every_gpu(self):
+        _, compose = self.install(caps="8.6", gpus="0, 8.6, NVIDIA GeForce RTX 3060\\n")
+        self.assertIn("count: all", compose)
+
+    def test_beside_a_newer_gpu_the_gtx_10_is_named_with_the_legacy_node_to_install(self):
+        said, _ = self.install(caps="6.1\n8.6", gpus="0, 6.1, NVIDIA GeForce GTX 1080\\n1, 8.6, NVIDIA GeForce RTX 3060\\n")
+        self.assertIn("This node does not train on GPU 0 (NVIDIA GeForce GTX 1080): the legacy node does.", said)
+        self.assertIn("install --name legacy --trainer opensplat-legacy", said)
+
+    def test_the_legacy_node_names_the_newer_gpu_with_the_standard_node(self):
+        said, _ = self.install("--trainer", "opensplat-legacy", caps="6.1\n8.6",
+                               gpus="0, 6.1, NVIDIA GeForce GTX 1080\\n1, 8.6, NVIDIA GeForce RTX 3060\\n")
+        self.assertIn("does not train on GPU 1 (NVIDIA GeForce RTX 3060): the standard node does.", said)
+
+    def test_gpus_of_one_kind_need_no_other_node(self):
+        said, _ = self.install(caps="8.6\n8.9", gpus="0, 8.6, NVIDIA GeForce RTX 3060\\n1, 8.9, NVIDIA GeForce RTX 4070\\n")
+        self.assertNotIn("does not train on", said)
+

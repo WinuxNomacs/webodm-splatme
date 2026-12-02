@@ -5531,3 +5531,35 @@ Docs: The Splat Node (Trainers, Older GPUs), the changelog.
   a newer card is judged by whichever is GPU 0, and the GPU can't be chosen (`device_ids`). Rare; to decide whether
   it is worth an option.
 
+
+### 34. Several GPUs on one machine (P6, decided 2026-12-02)
+
+The user's design (2026-12-02), from 33's P6: automatic on a machine with several GPUs, and each splat node may be
+given a GPU in SplatMe, offered only when the node has several. Until one is given, the node's box on the admin page
+takes the warning colour with a bold message recommending one. A GPU that disappears or changes (a hardware change)
+reverts the node to automatic.
+
+**Decisions (the user, 2026-12-02):** automatic is the first GPU the node's image can run on (compatible: 6.0 to
+7.4 for the legacy image, 7.5 and later for the others; one whose nvidia-smi can't say counts as compatible);
+on a machine of mixed GPUs `splatnode.sh install` with no `--trainer` picks the newest GPU's node and names the
+node the others need, to install beside it with `--name`.
+
+**Design:**
+
+- The node's container gets every GPU (`count: all`, written again by `upgrade`); OpenSplat and LichtFeld Studio
+  train on one, so each job runs with `CUDA_VISIBLE_DEVICES` set to its GPU's UUID. `/info` lists `gpus` (index,
+  UUID, name, memory, compute capability, `compatible`) beside `gpu` (the one a job would use now, for SplatMe
+  before this), and `supports.gpu`. A job takes `gpu` (a UUID): used when it is one of the compatible GPUs at the
+  job's start, else automatic; the job's log says which GPU and why.
+- SplatMe keeps the GPU given to a node (its UUID: a replaced card has another) in the node's entry, and sends it
+  with each job. When the node no longer lists it, SplatMe clears it (back to automatic, and the warning shows).
+- The admin page: the node's box lists its GPUs; with several and none given, it is a warning (`alert-warning`,
+  WebODM's theme) with the bold message. The node's Edit form has a GPU field (Automatic, or one of the compatible
+  GPUs) only when the node lists several.
+- `splatnode.sh` reads every GPU: install picks the image by the newest one, and refuses a trainer only when no GPU
+  can run it; `status` and `upgrade` move or advise only when none can.
+
+**Steps (branch `multi-gpu`):** 1. the node (`splatnode.py`, its tests); 2. the script and compose files;
+3. SplatMe (`training.py`, `api.py`, `node.html`, Django tests); 4. docs; 5. live: this machine has one GPU, so a
+node on the host with a stand-in nvidia-smi listing two GPUs, added to the dev stack's SplatMe, for the page and
+the job's GPU; a real two-GPU machine is a tester's.

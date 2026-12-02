@@ -151,6 +151,8 @@ DRIVER_TOO_OLD = re.compile(r"driver version is insufficient for CUDA runtime|cu
 # the tail's 4 KB, whose last line ("frame #24: ...") says nothing
 CAUSE = re.compile(r"CUDA error: |what\(\): |" + NO_KERNEL_IMAGE.pattern + "|" + DRIVER_TOO_OLD.pattern, re.IGNORECASE)
 STACK_FRAME = re.compile(r"^(frame #\d+: |Exception raised from )")
+# A GPU's UUID as nvidia-smi gives it, which a job may name to train on
+GPU_UUID = re.compile(r"^GPU-[0-9a-fA-F-]{8,64}$")
 # The image's variant: "legacy" for the one built for GPUs before Turing (GTX 10), None for the standard one
 VARIANT = os.environ.get("SPLATNODE_VARIANT") or None
 
@@ -656,22 +658,52 @@ def explain(code, tail, adapter=TRAINERS["opensplat"], cause=""):
 
 
 def gpu_info():
-    """The first GPU's name, memory in MiB and compute capability ("6.1"; None from an nvidia-smi that can't say),
-    or None without nvidia-smi or a GPU."""
-    for fields in ("name,memory.total,memory.used,compute_cap", "name,memory.total,memory.used"):
+    """Every GPU the node can use, in nvidia-smi's order: its index, UUID, name, memory in MiB and compute capability
+    ("6.1"; None from an nvidia-smi that can't say); None without nvidia-smi or a GPU."""
+    for fields in ("index,uuid,name,memory.total,memory.used,compute_cap", "index,uuid,name,memory.total,memory.used"):
         try:
-            out = subprocess.run(
+            lines = subprocess.run(
                 ["nvidia-smi", "--query-gpu=" + fields, "--format=csv,noheader,nounits"],
                 capture_output=True, text=True, timeout=10, check=True,
-            ).stdout.strip().splitlines()[0]
-            name, total, used, *cap = [part.strip() for part in out.split(",")]
-            return {"name": name, "memory_total": int(total), "memory_used": int(used),
-                    "compute_cap": cap[0] if cap else None}
+            ).stdout.strip().splitlines()
+            gpus = []
+            for line in lines:
+                # A GPU's name may hold a comma: the fields around it are counted from both ends
+                parts = [part.strip() for part in line.split(",")]
+                has_cap = fields.endswith("compute_cap")
+                index, uuid_, *name, total, used = parts[:-1] if has_cap else parts
+                gpus.append({"index": int(index), "uuid": uuid_, "name": ", ".join(name), "memory_total": int(total),
+                             "memory_used": int(used), "compute_cap": parts[-1] if has_cap else None})
+            return gpus or None
         except subprocess.CalledProcessError:
             continue  # an older nvidia-smi refuses compute_cap: asked again without it
         except (OSError, subprocess.SubprocessError, ValueError, IndexError):
             return None
     return None
+
+
+def gpu_fits(gpu):
+    """Whether this node's image runs on a GPU: the legacy one on compute capability 6.0 to 7.4, the others on 7.5 and
+    later. A GPU whose nvidia-smi can't say is taken to fit."""
+    try:
+        cap = float(gpu.get("compute_cap"))
+    except (TypeError, ValueError):
+        return True
+    return 6.0 <= cap < 7.5 if VARIANT == "legacy" else cap >= 7.5
+
+
+def pick_gpu(gpus, given=None):
+    """The GPU a job trains on, and why: the one given (its UUID) when it is here and fits, else the first that fits
+    (automatic); (None, why) when none does."""
+    fitting = [g for g in gpus or () if gpu_fits(g)]
+    for gpu in fitting:
+        if given and gpu.get("uuid") == given:
+            return gpu, "the GPU given to this node"
+    if not fitting:
+        return None, "no GPU this node's image runs on"
+    if given:
+        return fitting[0], f"automatic: the GPU given to this node ({given}) is not one it can use here"
+    return fitting[0], "automatic: the first GPU this node's image runs on"
 
 
 def read_job(path, job_id, adapter=TRAINERS["opensplat"]):
@@ -724,6 +756,7 @@ class Node:
         self.gpu = None
         self.gpu_at = None
         self.gpu_refreshing = False
+        self.job_gpu = None  # the UUID of the GPU the running job trains on, when the node chose one
         for folder in (self.jobs_dir, self.trash_dir, self.broken_dir):
             os.makedirs(folder, exist_ok=True)
         self.load()
@@ -833,7 +866,7 @@ class Node:
 
     # The API's actions
 
-    def create(self, options, stream, length, ref=None):
+    def create(self, options, stream, length, ref=None, gpu=None):
         need = int(length * DISK_FACTOR)
         with self.lock:
             if need > shutil.disk_usage(self.jobs_dir).free - self.reserved:
@@ -864,7 +897,7 @@ class Node:
             job = {
                 "id": job_id, "state": QUEUED, "options": options, "progress": 0, "step": 0,
                 "created": time.time(), "started": None, "finished": None, "error": None, "size": None,
-                "resume": resume, "ref": ref, **kept,
+                "resume": resume, "ref": ref, "gpu": gpu, **kept,
             }
             self.save(job)
         except BaseException:
@@ -917,11 +950,20 @@ class Node:
             trainer += " (legacy GPUs)"
         return {
             "name": "SplatMe splat node", "version": VERSION, "trainer": trainer,
-            "trainer_kind": self.adapter.kind, "variant": VARIANT, "supports": dict(self.adapter.supports),
+            "trainer_kind": self.adapter.kind, "variant": VARIANT, "supports": {**self.adapter.supports, "gpu": True},
             "continue_from": {"properties": list(SPLAT_PROPERTIES), "sh_degrees": list(self.adapter.continue_sh)},
-            "gpu": self.gpu_reading(bool(running)), "running": running[0] if running else None, "queued": queued,
+            **self.gpus_answer(self.gpu_reading(bool(running))),
+            "running": running[0] if running else None, "queued": queued,
             "options": {n: describe_option(s) for n, s in self.adapter.options.items()},
         }
+
+    def gpus_answer(self, gpus):
+        """/info's GPUs: gpu, the one a job trains on (the running one's, else the one automatic picks: what an
+        older SplatMe shows), and gpus, every GPU with whether this node's image runs on it."""
+        gpus = gpus or []
+        running = [g for g in gpus if g.get("uuid") and g.get("uuid") == self.job_gpu]
+        shown = running[0] if running else (pick_gpu(gpus)[0] or (gpus[0] if gpus else None))
+        return {"gpu": shown, "gpus": [dict(g, compatible=gpu_fits(g)) for g in gpus]}
 
     def health(self):
         silent = time.monotonic() - self.heartbeat
@@ -1075,6 +1117,7 @@ class Node:
                 why = self.adapter.collect(folder)
         with self.lock:
             self.process = None
+            self.job_gpu = None
             if why == CANCELED:
                 self.finish_job(job_id, CANCELED)
             elif why is not None:
@@ -1084,6 +1127,26 @@ class Node:
             else:
                 said, cause = (output[k].decode("utf-8", "replace") for k in ("tail", "cause"))
                 self.finish_job(job_id, FAILED, explain(code, said, self.adapter, cause))
+
+    def gpu_environment(self, job, folder, log_file):
+        """The trainer's environment. With several GPUs (the container has them all; a trainer trains on one), its
+        CUDA_VISIBLE_DEVICES names the job's GPU (pick_gpu), and the job's log says which and why."""
+        env = self.adapter.environment(folder)
+        try:
+            gpus = gpu_info() or []
+        except Exception:  # noqa: BLE001 (no reading: the trainer finds its GPU itself, as with one)
+            log("Reading the GPUs failed:\n" + traceback.format_exc())
+            gpus = []
+        self.job_gpu = None
+        if len(gpus) < 2:
+            return env
+        gpu, why = pick_gpu(gpus, job.get("gpu"))
+        if gpu is None:
+            note(log_file, f"There is {why}: the trainer finds its GPU itself")
+            return env
+        self.job_gpu = gpu["uuid"]
+        note(log_file, f"Training on GPU {gpu['index']}, {gpu['name']} ({why})")
+        return dict(env or os.environ, CUDA_VISIBLE_DEVICES=gpu["uuid"])
 
     def train(self, job_id, job, folder, log_file, output):
         """Runs the trainer until it ends or is stopped: (why it was stopped, or None; its exit code)."""
@@ -1102,7 +1165,7 @@ class Node:
             # Its own process group: a stop reaches whatever the trainer started
             process = subprocess.Popen(
                 self.command(job), cwd=folder, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                start_new_session=True, env=self.adapter.environment(folder),
+                start_new_session=True, env=self.gpu_environment(job, folder, log_file),
             )
         except BaseException:
             if terminal:
@@ -1396,8 +1459,11 @@ class Handler(BaseHTTPRequestHandler):
         ref = params.pop("ref", None)
         if ref is not None and not REF.match(ref):
             raise Refused(400, "ref must be 1 to 64 letters, digits, - or _")
+        gpu = params.pop("gpu", None) or None  # the GPU SplatMe gives the job (its UUID); none: automatic
+        if gpu is not None and not GPU_UUID.match(gpu):
+            raise Refused(400, "gpu must be a GPU's UUID, as nvidia-smi gives it (GPU-...)")
         options = parse_options(params, self.server.node.adapter)
-        self.send_json(201, self.server.node.create(options, self.rfile, length, ref))
+        self.send_json(201, self.server.node.create(options, self.rfile, length, ref, gpu))
 
     def get_job(self, params, job_id):
         node = self.server.node
