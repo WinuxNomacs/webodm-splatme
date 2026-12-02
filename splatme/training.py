@@ -128,7 +128,9 @@ def store():
 # The splat nodes set up: [{"id", "name", "url", "token"}], in the order added; the first is the default (what a
 # training uses when none is chosen). Until plan 25 SplatMe kept one node, under node_url and node_token: the first
 # read moves it into the list. An entry SplatMe named itself ("named": false: the one moved from before, one set
-# by POST node, one added with no name) is named after its trainer once the node says it (name_after_trainers).
+# by POST node, one added with no name) is named after its trainer once the node says it (name_after_trainers). On a
+# machine with several GPUs an entry may have "gpu": the UUID of the GPU its trainings use (set_node_gpu); without
+# one, the node picks (the first GPU its image runs on).
 NODES = "nodes"
 NODE_ID = re.compile(r"^[0-9a-z_-]{1,32}$")
 DEFAULT_NODE_NAME = "Splat Node"  # until the node says its trainer
@@ -199,7 +201,67 @@ def check_nodes():
         with ThreadPoolExecutor(max_workers=min(8, len(listed))) as pool:
             results = list(pool.map(ask, listed))
     names = name_after_trainers(results)
-    return [({**entry, "name": names.get(entry["id"], entry["name"])}, info, error) for entry, info, error in results]
+    gone = {entry["id"] for entry, info, _ in results if gpu_gone(entry, info)}
+    for entry, _, _ in results:
+        if entry["id"] in gone:
+            forget_gpu(entry["id"], entry["gpu"])
+    return [({**{k: v for k, v in entry.items() if not (k == "gpu" and entry["id"] in gone)},
+              "name": names.get(entry["id"], entry["name"])}, info, error) for entry, info, error in results]
+
+
+def node_gpus(info):
+    """The GPUs a node's /info lists (node 0.3.1 and later; [] before, or while nvidia-smi does not answer)."""
+    gpus = (info or {}).get("gpus")
+    return [g for g in gpus if isinstance(g, dict) and isinstance(g.get("uuid"), str)] if isinstance(gpus, list) else []
+
+
+def gpu_gone(entry, info):
+    """Whether the GPU given to a node is no longer one it lists (a card removed or replaced: another UUID). Not known
+    when the node lists none."""
+    gpus = node_gpus(info)
+    return bool(entry.get("gpu")) and bool(gpus) and entry["gpu"] not in {g["uuid"] for g in gpus}
+
+
+def forget_gpu(node_id, gpu):
+    """The node is automatic again: the GPU given to it is gone."""
+    def change(listed):
+        for entry in listed:
+            if entry["id"] == node_id and entry.get("gpu") == gpu:
+                del entry["gpu"]
+                logger.info(f"SplatMe: the splat node {entry['name']} no longer has the GPU it was given ({gpu}): it picks one itself again")
+
+    change_nodes(change)
+
+
+def set_node_gpu(node_id, gpu, info):
+    """The GPU a node's trainings use (its UUID, one of the GPUs info lists that its image runs on), or none
+    (empty: the node picks)."""
+    gpu = str(gpu or "").strip()
+    if gpu and not any(g["uuid"] == gpu and g.get("compatible", True) for g in node_gpus(info)):
+        raise TrainingError("That GPU is not one this splat node can train on.")
+
+    def change(listed):
+        entry = next((e for e in listed if e["id"] == node_id), None)
+        if entry is None:
+            raise TrainingError("That splat node is not set up.")
+        if gpu:
+            entry["gpu"] = gpu
+        else:
+            entry.pop("gpu", None)
+
+    change_nodes(change)
+
+
+def job_gpu(node, info):
+    """The GPU to send with a job: the one given to its node, when the node takes it (supports gpu) and still has it
+    (one it no longer lists is forgotten); None for the node to pick."""
+    entry = find_node(node.id) if node.id else None
+    if not entry or not entry.get("gpu") or not (info.get("supports") or {}).get("gpu"):
+        return None
+    if gpu_gone(entry, info):
+        forget_gpu(entry["id"], entry["gpu"])
+        return None
+    return entry["gpu"]
 
 
 def free_name(listed, base, entry=None):
@@ -1485,8 +1547,12 @@ def export_and_send(task_id, run, node, options, work, resume=None):
             yield chunk
 
     node_options = {name: options[name] for name in NODE_OPTIONS if options.get(name) is not None}
-    if resume and "resume_steps" in node.check()["options"]:
+    info = node.check()
+    if resume and "resume_steps" in info["options"]:
         node_options["resume_steps"] = resume  # LichtFeld Studio: the model's steps, so it trains only the rest
+    gpu = job_gpu(node, info)
+    if gpu:
+        node_options["gpu"] = gpu
     ref = run if node.keeps_refs() else None
     try:
         node_job = node.create_job(body(), total, {**node_options, "ref": ref} if ref else node_options)["id"]

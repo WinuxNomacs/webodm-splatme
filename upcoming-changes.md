@@ -5529,7 +5529,7 @@ Docs: The Splat Node (Trainers, Older GPUs), the changelog.
   skill for releases that change the node's images.
 - P6. Machines with several GPUs: the install reads GPU 0, and the node gets one GPU (`count: 1`), so a GTX 10 beside
   a newer card is judged by whichever is GPU 0, and the GPU can't be chosen (`device_ids`). Rare; to decide whether
-  it is worth an option.
+  it is worth an option. Decided and built: 34.
 
 
 ### 34. Several GPUs on one machine (P6, decided 2026-12-02)
@@ -5563,3 +5563,15 @@ node the others need, to install beside it with `--name`.
 3. SplatMe (`training.py`, `api.py`, `node.html`, Django tests); 4. docs; 5. live: this machine has one GPU, so a
 node on the host with a stand-in nvidia-smi listing two GPUs, added to the dev stack's SplatMe, for the page and
 the job's GPU; a real two-GPU machine is a tester's.
+
+**Built (2026-12-02, branch `multi-gpu`).** Node tests (the GPU picked, given, gone, or not one the image runs on;
+`CUDA_VISIBLE_DEVICES` reaching the trainer; the install on mixed GPUs), Django tests (the GPU assigned, refused,
+sent with a job, forgotten when the node no longer lists it; `gpus_unassigned`), Jest, ESLint, Ruff. Live, against
+a node on the host with a stand-in nvidia-smi (a GTX 1080 and an RTX 3060) added to the dev stack: the box is a
+warning with the bold message, the GTX 1080 marked as not one the image runs on; Edit offers Automatic and the RTX
+3060 only (no GPU field on the one-GPU node); saved, the box turns green with "assigned to this node"; a job sent
+through `training.job_gpu` and `node.py` logged "Training on GPU 1, NVIDIA GeForce RTX 3060 (the GPU given to this
+node)" with the trainer seeing `CUDA_VISIBLE_DEVICES` set to its UUID; the RTX 3060 replaced by another card in
+the stand-in, SplatMe logged that it forgot the GPU and the box showed the warning again (the node's first answer
+after the change is its previous reading of nvidia-smi, refreshed meanwhile; the next shows the new card). Width
+390: the box and form fit. Still a tester's: a real machine with two GPUs.

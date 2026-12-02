@@ -62,6 +62,7 @@ class FakeNode:
         self.supports = None
         self.continue_from = None  # what a model needs for it to continue it: None, as a node before 0.3.0
         self.gpu = {"name": "Fake GPU"}  # its info's GPU reading and running job
+        self.gpus = None  # its info's GPUs (node 0.3.1: a node that takes a job's gpu); None, as a node before
         self.running = None
         self.splats = None  # (SH degree, properties left out) of the models it gives, with a splat model's header
         self.script = [("queued", {"position": 1}), ("running", {"progress": 50, "step": 5}), ("completed", {})]
@@ -99,6 +100,7 @@ class FakeNode:
                 if parts == ["jobs"] and self.command == "POST":
                     job_id = f"job{len(node.jobs) + 1}"
                     ref = params.pop("ref", None)
+                    gpu = unquote(params.pop("gpu")) if node.gpus is not None and "gpu" in params else None
                     unknown = [k for k in params if k not in node.options]
                     if unknown:  # as the node refuses an option its trainer does not have
                         return self.send(400, {"error": f"Unknown option: {unknown[0]}"})
@@ -110,7 +112,7 @@ class FakeNode:
                         masks = {name: z.read(name) for name in names if name.startswith("masks/")}
                     node.jobs[job_id] = {
                         "options": options, "names": names, "resume": resume, "masks": masks, "asked": 0, "deleted": False,
-                        "ref": ref,
+                        "ref": ref, "gpu": gpu,
                     }  # fmt: skip
                     if node.lose_answer:
                         node.lose_answer = False
@@ -172,6 +174,9 @@ class FakeNode:
             info["supports"] = self.supports
         if self.continue_from is not None:
             info["continue_from"] = self.continue_from
+        if self.gpus is not None:
+            info["gpus"] = self.gpus
+            info["supports"] = {**(self.supports or {}), "gpu": True}
         return info
 
     def describe(self, job_id):

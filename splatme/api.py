@@ -89,7 +89,7 @@ def can_train(request, task):
 def node_state(info):
     """What any user may know of the node: not the id of the job it runs."""
     return {
-        "version": info.get("version"), "trainer": info.get("trainer"), "gpu": info.get("gpu"),
+        "version": info.get("version"), "trainer": info.get("trainer"), "gpu": info.get("gpu"), "gpus": info.get("gpus") or [],
         "busy": bool(info.get("running")), "queued": info.get("queued", 0), "update": update_note(info.get("version")),
     }  # fmt: skip
 
@@ -631,7 +631,9 @@ class Nodes(APIView):
         for entry, info, error in training.check_nodes():
             item = {"id": entry["id"], "name": entry["name"], "node": None if info is None else node_state(info),
                     "trainer_kind": None if info is None else training.node_kind(info),
-                    "error": None if error is None else (error if admin else UNAVAILABLE)}
+                    "error": None if error is None else (error if admin else UNAVAILABLE),
+                    # The GPU given to it (its UUID), and whether it has several GPUs and none is given
+                    "gpu": entry.get("gpu"), "gpus_unassigned": len(training.node_gpus(info)) > 1 and not entry.get("gpu")}
             if admin:
                 item.update(url=entry["url"], token_set=bool(entry["token"]), named=entry.get("named") is not False)
             out.append(item)
@@ -654,9 +656,10 @@ class Nodes(APIView):
 
 
 class OneNode(APIView):
-    """Superusers: POST changes a node (name, url, token: an empty token keeps the one set), or with save false only
-    tries the address and token, or with default true makes it the default; DELETE removes it (refused while a
-    training is under way on it)."""
+    """Superusers: POST changes a node (name, url, token: an empty token keeps the one set; gpu, on a node with
+    several GPUs: the UUID of the one its trainings use, empty for the node to pick), or with save false only tries
+    the address and token, or with default true makes it the default; DELETE removes it (refused while a training is
+    under way on it)."""
 
     permission_classes = (IsAuthenticated,)
 
@@ -673,9 +676,14 @@ class OneNode(APIView):
             name, url, token = node_fields(request)
             if request.data.get("save") in (False, "false", "0"):
                 return Response({"tried": tried_node(url, entry["token"] if token is None else token)})
+            if "gpu" in request.data:
+                gpu = str(request.data.get("gpu") or "").strip()
+                # A GPU given is checked against the node at the address and token saved with it
+                info = Node(url, entry["token"] if token is None else token).check() if gpu else {}
+                training.set_node_gpu(node_id, gpu, info)
             training.rename_node(node_id, name)
             training.set_node(url, token, node_id)
-        except training.TrainingError as e:
+        except (training.TrainingError, NodeError) as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response({**Nodes().describe(request), "saved": node_id})
 
