@@ -17,9 +17,12 @@ None open.
 **Up next**
 
 0. A legacy splat node for GTX 10 series GPUs (asked 2026-12-01, built on branch `legacy-node`, merged): checked
-   here as far as an RTX 50 allows; waiting on a tester's training on a GTX 10, which the release needs. See "31. A
-   legacy splat node for GTX 10 series GPUs". The steps for that machine are the `legacy-node-check` skill
-   (the user runs it on their GTX 10 machine next).
+   here as far as an RTX 50 allows, then on a GTX 1080 (2026-12-02): it installs, trains and shows, at Draft and
+   High. See "31. A legacy splat node for GTX 10 series GPUs" (Live, GTX 1080): High took 82 minutes, more than
+   three times the preset's hint, with the card's memory full for part of it.
+   Its install, upgrade and uninstall reviewed on the GTX 1080 (2026-12-02, branch `legacy-install-fixes`): four
+   bugs fixed; the rest planned in "33. The legacy node's install, upgrade and uninstall reviewed", for the user to
+   prioritise.
 1. The splats' Clone Patch (E1 on the splats, built 2026-12-01, branch `splat-clone`): a source box, copies
    placed by clicking, Add or Replace. See "32. Clone Patch on the splats". Anchored at the source splats'
    median height (the user, 2026-12-01; branch `clone-anchor`). The Clone Patch selection could also
@@ -5374,8 +5377,29 @@ line apart (`output["cause"]`; a test with a longer trace saw it lost first). Th
 changed Dockerfile, still trains (100 steps on Brighton Beach). The legacy image needs a driver for CUDA 12.6 (its
 `NVIDIA_REQUIRE_CUDA` has no GeForce exception: 560 or later).
 
-**Left:** the tester's training on a GTX 10 (time, GPU memory, the node's log); the new ghcr.io package made
-public after its first push (the publish job checks it).
+**Live (2026-12-02, GTX 1080):** GTX 1080, 8 GB, compute capability 6.1, Windows driver 582.66, on Windows 11
+WSL2 with Docker Desktop (the Windows desktop holds 1.4 to 1.7 GB of the card). The image builds from
+`legacy.args` (libtorch's check passes for 60, 61, 70). `splatnode.sh install` against it says "This GPU (compute
+capability 6.1) is older than ...: installing the legacy node.", its GPU check passes, `/info` says `variant:
+legacy`, the labelled trainer and `compute_cap` 6.1; `--trainer opensplat` and `--trainer lichtfeld` are refused
+before a download, with no folder left. Through the dev stack (ODX's GPU image also runs on the card: 12 minutes
+for the task), Sheffield Park 3 (ODMdata, 32 photos at 4000×3000, nadir: SplatMe's warning), Image Size 1600:
+
+- Draft, 3,000 steps: 85 s training (1 min 46 s in all), 2.5 GB peak for the whole card, 199,041 splats.
+- High (the default), 30,000 steps: 4,903 s training (82 minutes; the hint says about 25), 1.28 million splats
+  at most, 850,756 after the final prunes. The card's memory reached 8.0 of 8.2 GB at about step 9,000 and stayed
+  full for about 20 minutes, until the final prune at 18,000. There was no out-of-memory error: the Windows driver
+  likely moved part of the training to system memory instead (its sysmem fallback, on by default), which would
+  explain the time. Not confirmed: the log has no time per step.
+- Both models show in the task's 3D view; the node's log has no error.
+- The standard node is not enough on this card even with the latest driver (the user asked): the published
+  `splatme-node:0.3.0`, added beside it, starts and sees the GPU, but a 300-step training fails after
+  preprocessing with "CUDA error: no kernel image is available for execution on the device" (0.3.0 shows it raw;
+  0.3.1 words it as which node to install). The task kept its High model.
+
+**Left:** the new ghcr.io package made public after its first push (the publish job checks it). To decide: whether
+the presets' hints should say a GTX 10 takes longer (the 1080's High was three times the hint), and whether the
+docs should mention the sysmem fallback on Windows.
 
 ### 32. Clone Patch on the splats (planned 2026-12-01)
 
@@ -5442,3 +5466,66 @@ not), and how long does a copy's preview take on the check task's 216,865 splats
 **Tests:** Django (the edit checked and shifted; the copies' rows: positions, rotations, SH turned, against a
 reference; Add and Replace; an edit below trimming a copy; the limits), Jest (`editShapes.js`'s copy rule), and a
 live editor-check (placing, Undo, Apply Edits matching the preview).
+
+### 33. The legacy node's install, upgrade and uninstall reviewed (2026-12-02)
+
+The user asked, on the GTX 1080 machine, for bugs in the legacy node's install, uninstall and upgrade: outright bugs
+fixed (each under a phase), the rest planned for review and prioritised.
+
+**Checked live on the GTX 1080** (WSL2, Docker Desktop): install picking the legacy node (with WebODM: the dev
+stack, `--name check`; and `--standalone`), its refusals of `--trainer opensplat` and `lichtfeld`, `status`,
+`upgrade` (local image: token, port, network and trainer kept), `connect`, `uninstall --yes` (SplatMe's entry,
+folder and volume removed, the image built here kept). All worked. The published standard node on the card fails
+its first training with CUDA's "no kernel image" (see 31).
+
+**Fixed (branch `legacy-install-fixes`, tests in `node/tests`, each seen failing first):**
+
+1. **Without `nvidia-smi` on the machine, a GTX 10 was refused.** The install reads the GPU in the container after
+   the download, but took "no `--trainer`" as the standard image: with the published images it downloaded the
+   standard one (8 GB), refused and deleted it, and asked for a run again with `--trainer opensplat-legacy`; with
+   `SPLATNODE_IMAGE` naming the legacy image it refused that very image (seen live). Now an install with no
+   `--trainer` moves to the legacy image after the container's reading, and an image named by `SPLATNODE_IMAGE` is
+   the trainer it carries (`image_trainer`: the image's `SPLATNODE_TRAINER_KIND` and `SPLATNODE_VARIANT`), refused
+   on a GPU it can't run on. Checked live: the install that was refused now installs the legacy node.
+2. **`upgrade` left a GTX 10 on the standard image.** A GTX 10 owner who installed before the legacy node has the
+   standard image, which can't train there; the release tells them to upgrade, and `upgrade` kept the image. Now it
+   moves an OpenSplat node to the other OpenSplat image when the GPU needs it (either way: a GPU changed since),
+   with its jobs, token and port; a pinned or hand-named image is left, with a message; a LichtFeld node on a GTX 10
+   is told to reinstall. Not checked live: the move pulls the published legacy image, which exists only after the
+   release (see P5).
+3. **A driver too old for the image was called a missing Container Toolkit.** On Linux the NVIDIA Container
+   Toolkit refuses an image whose CUDA the driver is too old for ("unsatisfied condition: cuda>=12.6"); the install
+   printed that, then "needs ... the NVIDIA Container Toolkit". Now it says the driver is too old, with the versions.
+   The toolkit's words are from its source, not a capture: Docker Desktop doesn't enforce the requirement (tried
+   here with `NVIDIA_REQUIRE_CUDA=cuda>=14.0`: the container started).
+4. **A CUDA failure was reported as its stack trace's last frame.** The node kept CUDA's line apart only for "no
+   kernel image"; any other CUDA error came out as "The trainer ended with code 1: frame #24: <unknown function>
+   ...", as the published 0.3.0 node showed on this card. Now the node keeps the first line that says why CUDA
+   failed ("CUDA error:", "what():"), uses it when the tail ends in a stack frame, and names a driver too old for
+   the image's CUDA (where Docker Desktop lets the container start, it fails at the first training). Node 0.3.1 is
+   not published yet, so no new `VERSION`. The legacy image rebuilt with it trains (Draft, 93 s).
+
+Docs: The Splat Node (Trainers, Older GPUs), the changelog.
+
+**Planned, for the user to prioritise** (most useful first):
+
+- P1. `status` says when the node's image doesn't run on its GPU (the GPU's compute capability against the image
+  it has) and gives `upgrade`. Small; with fix 2 it closes the path for an existing GTX 10 user.
+- P2. The driver checked before the download: the host's `nvidia-smi` says the highest CUDA its driver runs
+  ("CUDA Version" in its header), so the install can refuse before 8 GB are downloaded (12.6 for the legacy image,
+  12.8 for the others). On Docker Desktop this would be the only check at install. Small.
+- P3. Training times and memory on GTX 10 cards: High took 82 minutes on the 1080 against the hint's 25 (an RTX
+  5060's), with the card full for 20 minutes, likely the Windows driver's sysmem fallback (see 31). Needs a
+  measurement first (Standard, and High at Image Size 1200, timing steps), then a decision: per-GPU hints, a word
+  in Older GPUs about Windows, or the node's GPU memory used for a recommendation (with "6. Steps for an Image
+  Size").
+- P4. `node/compose.yml` (a node without the script) runs only the standard image. A legacy one needs the image
+  named, and `--build` would need `legacy.args`: a variable for the image, with `--build` documented as the
+  standard image only, or a second compose file. Small, docs included.
+- P5. The upgrade's move (fix 2) checked live after the release, on a GTX 10: 0.5.0's `splatnode.sh` installs the
+  standard node, the new one upgrades it to the legacy image and a training follows. Could join the `release-check`
+  skill for releases that change the node's images.
+- P6. Machines with several GPUs: the install reads GPU 0, and the node gets one GPU (`count: 1`), so a GTX 10 beside
+  a newer card is judged by whichever is GPU 0, and the GPU can't be chosen (`device_ids`). Rare; to decide whether
+  it is worth an option.
+

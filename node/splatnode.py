@@ -144,6 +144,13 @@ OUT_OF_MEMORY = re.compile(r"out of memory", re.IGNORECASE)
 # CUDA's words for a GPU the image has no code for (tests/opensplat-no-kernel-image.txt: the legacy image on an RTX 50)
 NO_KERNEL_IMAGE = re.compile(r"no kernel image is available|cudaErrorNoKernelImageForDevice|CUDA_ERROR_NO_BINARY_FOR_GPU",
                              re.IGNORECASE)
+# libtorch's words for a driver older than the image's CUDA (12.6 for the legacy image, 12.8 for the others)
+DRIVER_TOO_OLD = re.compile(r"driver version is insufficient for CUDA runtime|cudaErrorInsufficientDriver",
+                            re.IGNORECASE)
+# The line that says why CUDA failed, kept apart from the tail: libtorch prints a stack trace after it, near or past
+# the tail's 4 KB, whose last line ("frame #24: ...") says nothing
+CAUSE = re.compile(r"CUDA error: |what\(\): |" + NO_KERNEL_IMAGE.pattern + "|" + DRIVER_TOO_OLD.pattern, re.IGNORECASE)
+STACK_FRAME = re.compile(r"^(frame #\d+: |Exception raised from )")
 # The image's variant: "legacy" for the one built for GPUs before Turing (GTX 10), None for the standard one
 VARIANT = os.environ.get("SPLATNODE_VARIANT") or None
 
@@ -626,8 +633,10 @@ def segments(read):
         yield pending, True
 
 
-def explain(code, tail, adapter=TRAINERS["opensplat"]):
-    """Why the trainer failed, from its exit code and the end of its output."""
+def explain(code, tail, adapter=TRAINERS["opensplat"], cause=""):
+    """Why the trainer failed, from its exit code, the end of its output and the line that said why CUDA failed (cause,
+    kept apart from the tail)."""
+    tail = cause + tail
     if adapter.out_of_memory.search(tail):
         return "The GPU ran out of memory. Try a smaller image size or fewer gaussians."
     if NO_KERNEL_IMAGE.search(tail):
@@ -636,7 +645,12 @@ def explain(code, tail, adapter=TRAINERS["opensplat"]):
                     "--trainer opensplat (or with no --trainer).")
         return ("This node's image does not run on this GPU. A GTX 10 or older GPU needs the legacy splat node: "
                 "reinstall it with splatnode.sh install --trainer opensplat-legacy.")
+    if DRIVER_TOO_OLD.search(tail):
+        return ("This machine's NVIDIA driver is too old for the splat node: update it (560 or later for the legacy "
+                "node, 570 or later for the others).")
     lines = [line.strip() for line in tail.splitlines() if line.strip()]
+    if lines and cause.strip() and STACK_FRAME.match(lines[-1]):
+        lines = [cause.strip()]
     how = "was killed by signal %s" % -code if code < 0 else f"ended with code {code}"
     return "The trainer {}{}".format(how, ": " + lines[-1][:500] if lines else "")
 
@@ -1045,7 +1059,7 @@ class Node:
                 return
             job = self.jobs[job_id]
         folder = self.path(job_id)
-        # cause: CUDA's line for a GPU the image has no code for, kept apart: the stack trace after it outgrows the tail
+        # cause: CUDA's line that says why it failed, kept apart: the stack trace after it outgrows the tail
         output = {"tail": b"", "last": time.monotonic(), "cause": b""}
         code = None
         with open(os.path.join(folder, "log.txt"), "wb") as log_file:
@@ -1068,8 +1082,8 @@ class Node:
             elif code == 0 and os.path.isfile(os.path.join(folder, MODEL)):
                 self.finish_job(job_id, COMPLETED)
             else:
-                said = (output["cause"] + output["tail"]).decode("utf-8", "replace")
-                self.finish_job(job_id, FAILED, explain(code, said, self.adapter))
+                said, cause = (output[k].decode("utf-8", "replace") for k in ("tail", "cause"))
+                self.finish_job(job_id, FAILED, explain(code, said, self.adapter, cause))
 
     def train(self, job_id, job, folder, log_file, output):
         """Runs the trainer until it ends or is stopped: (why it was stopped, or None; its exit code)."""
@@ -1235,7 +1249,7 @@ class Node:
                 output["last"] = time.monotonic()
                 if complete:
                     output["tail"] = (output["tail"] + line + b"\n")[-4096:]
-                    if not output["cause"] and NO_KERNEL_IMAGE.search(line.decode("utf-8", "replace")):
+                    if not output["cause"] and CAUSE.search(line.decode("utf-8", "replace")):
                         output["cause"] = line[:500] + b"\n"
                     try:
                         log_file.write(line + b"\n")
