@@ -19,8 +19,9 @@ None open.
 0. A legacy splat node for GTX 10 series GPUs (asked 2026-12-01, built on branch `legacy-node`, merged): checked
    here as far as an RTX 50 allows; waiting on a tester's training on a GTX 10, which the release needs. See "31. A
    legacy splat node for GTX 10 series GPUs".
-1. The splats' Clone Patch (E1 on the splats, planned 2026-12-01, branch `splat-clone`): a source box, copies
-   placed by clicking, Add or Replace. See "32. Clone Patch on the splats". The Clone Patch selection could also
+1. The splats' Clone Patch (E1 on the splats, built 2026-12-01, branch `splat-clone`): a source box, copies
+   placed by clicking, Add or Replace. See "32. Clone Patch on the splats". Open: where a copy is anchored
+   (below). The Clone Patch selection could also
    serve the other shape tools (the user's decision 2026-11-29, a later phase).
 
 Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix with Straighten's), AF
@@ -5405,6 +5406,30 @@ copies moved and turned, the spherical harmonics rotated exactly about the verti
 - The view (`editor/viewer.js`): each copy previewed as a SplatMesh of the source's splats with the copy's
   transform, and the edits below it hiding its splats by the same rule (`editShapes.js`).
 - Limits: 50 copies an edit, and a cap on the splats copies add (to choose from the spike's timings).
+
+**Built (2026-12-01, branch `splat-clone`):** `edits.py` (`clean_clone`, `copy_box`, `sh_turn`, `turned_copy`,
+`copies`; `keep_mask` removes what Replace copies land on), `crop.crop_ply`'s `extra` rows, `training.shown_model`
+(the copies after the trained splats, with the boundary and floaters; its counts say `copied`); `editShapes.js`
+(`keepMask` records each Clone Patch's source, `splatCopies`, `copyPlace`, `copyBox`, `newCloneSource`);
+`editor/viewer.js` (each copy a SplatMesh of its source's splats copied from Spark's PackedSplats, SH included,
+placed with the copy's turn; the placing session; the source box on the box handles; `copies()` on the live-check
+hook); `Editor.jsx` (the Clone Patch button, the source's fields and Place Copies, the placing panel). A Clone
+Patch may have no copies while its source is set up. Choices made while building (not asked): only the trained
+splats are copied, never another Clone Patch's copies; a copy's middle is the source box's middle.
+
+Spike result: Spark evaluates the SH in each mesh's own frame (the camera's position moved into it,
+`viewToObject`), so a copy shown turned needs no coefficients turned in the browser; only the server turns them,
+and the test checks them against Spark's basis written out.
+
+Tests: Django `TestClonePatchOnSplats` (6) and `test_apply_edits_adds_a_clone_patchs_copies_after_the_trained_splats`;
+Jest `splatClone.test.js` (5). Live (editor-check with `SPLATS=1`, check task copy, deleted after): a copy shows
+in 0.4 s; Add and Replace (the roof under a Replace copy removed); Undo and Redo; the edited model's download has
+exactly the splats the page's rule gives (210,590 and 226,738 on two runs, the boundary included).
+
+**Open (for the user):** a source box's middle is where the surface was in the middle of the view; when that is a
+roof edge and the patch is the driveway beside it, the driveway lies 4 m below the box's middle, and a copy clicked
+onto the lawn puts its driveway 4 m under the lawn (its bushes poke through). The rule says to put the box's middle
+on the patch's surface (the panel says so); another anchor (the source splats' median height, say) would forgive it.
 
 **First, a spike:** does Spark show a turned copy's view-dependent colour right (its SH turned with the object, or
 not), and how long does a copy's preview take on the check task's 216,865 splats.

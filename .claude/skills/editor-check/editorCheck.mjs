@@ -25,10 +25,12 @@ const api = (method, url, body) => page.evaluate(async ([method, url, body]) => 
     return {status: r.status, json: await r.json().catch(() => null)};
 }, [method, url, body]);
 // The line under the view; waiting until it no longer says the edits are being worked out
-const footer = () => page.locator('p:has-text("triangles")').first().innerText().catch(() => '');
+// SPLATS=1: the editor on its splats instead (their preview is synchronous: waitIdle waits a moment)
+const SPLATS = !!process.env.SPLATS;
+const footer = () => page.locator(SPLATS ? 'p:has-text("splats")' : 'p:has-text("triangles")').first().innerText().catch(() => '');
 const waitIdle = async (label, t0) => {
-    await page.waitForTimeout(50);
-    await page.waitForFunction(() => { const p = [...document.querySelectorAll('p')].find(e => e.textContent.includes('triangles')); return p && !p.textContent.includes('Showing the edits'); }, null, {timeout: 180000, polling: 50});
+    await page.waitForTimeout(SPLATS ? 400 : 50);
+    if (!SPLATS) await page.waitForFunction(() => { const p = [...document.querySelectorAll('p')].find(e => e.textContent.includes('triangles')); return p && !p.textContent.includes('Showing the edits'); }, null, {timeout: 180000, polling: 50});
     const clock = (await page.evaluate(() => performance.now() / 1000)).toFixed(1);
     console.log(label.padEnd(36), Date.now() - t0, 'ms |', (await footer()).slice(0, 100), '| done at', clock + 's');
 };
@@ -54,11 +56,17 @@ try {
     await page.goto(`${BASE}/plugins/splatme/edit/${copy}/`);
     await page.waitForTimeout(2500);
     const model = page.getByRole('button', {name: '3D Model'});
-    if (await model.count()) await model.click();
+    if (!SPLATS && await model.count()) await model.click();
     const t0 = Date.now();
-    await page.locator('.splatme-editor-repairs').waitFor({timeout: 120000});
-    await page.waitForFunction(() => !document.querySelector('.splatme-editor-repairs button').disabled, null, {timeout: 180000, polling: 50});
-    await waitIdle('model shown, first preview', t0);
+    if (SPLATS){
+        // Top View is enabled once the model is loaded (Add Box is before)
+        await page.waitForFunction(() => { const b = [...document.querySelectorAll('button')].find(e => e.textContent.trim() === 'Top View'); return b && !b.disabled; }, null, {timeout: 180000, polling: 50});
+        await waitIdle('splats shown', t0);
+    } else {
+        await page.locator('.splatme-editor-repairs').waitFor({timeout: 120000});
+        await page.waitForFunction(() => !document.querySelector('.splatme-editor-repairs button').disabled, null, {timeout: 180000, polling: 50});
+        await waitIdle('model shown, first preview', t0);
+    }
     const box = await page.locator('canvas').first().boundingBox();
     const at = (fx, fy) => [box.x + box.width * fx, box.y + box.height * fy];
     await scenario({page, api, copy, at, footer, waitIdle, shot});

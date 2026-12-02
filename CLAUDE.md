@@ -40,7 +40,8 @@ it short; edit in place.
 - **The plugin's code**: `training.py` (a task's job and its record, automatic training and its settings),
   `sky.py` (Ignore Sky: masks of the sky in a training's photos, made with ODX's sky model),
   `crop.py` (Crop to Boundary: the trained model cut to the task's boundary GeoJSON),
-  `edits.py` (a task's splat edits: Box, Polygon and Lasso shapes and Brush strokes, kept in the task's projection, Colour Adjust, and Remove
+  `edits.py` (a task's splat edits: Box, Polygon and Lasso shapes and Brush strokes, kept in the task's projection, Colour Adjust, Clone Patch (copies of a source box's splats, added after the trained ones by `copies()`, their
+  spherical harmonics turned through each band's matrix), and Remove
   Floaters, found on the whole trained model with scipy's `cKDTree`; they cut the shown model after a training
   and in Apply Edits, `training.apply`),
   `thermal.py` (DJI Thermal Analyzer's TIFFs drawn in a palette, one range for the task),

@@ -15,6 +15,9 @@ Works on WebODM 4.0.0 and later again (0.5.0 asked for 4.0.1, which nothing in i
 - SplatMe's admin page is also **SplatMe → Node Settings**, for staff, and on WebODM 4.1.0 and later WebODM itself
   lists it under Administration and gives SplatMe's row in **Administration → Plugins** a settings button. SplatMe
   no longer adds its item to Administration's menu itself.
+- **Clone Patch** on the splats (Edit Splats): a box round a good patch of splats, then copies of it placed with
+  clicks, turned and raised, over what is there (**Add**) or in its place (**Replace**). Each splat's
+  view-dependent colour turns with its copy.
 - **GTX 10 series GPUs**: a legacy splat node (`ghcr.io/winuxnomacs/splatme-node-legacy`, OpenSplat built with
   CUDA 12.6), which `splatnode.sh install` picks by itself on a GPU older than the GTX 16 and RTX 20 series
   (`--trainer opensplat-legacy`). The install refuses an image the GPU can't run before downloading it, and a
