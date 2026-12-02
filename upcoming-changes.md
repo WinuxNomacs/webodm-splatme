@@ -18,7 +18,8 @@ None open.
 
 0. A legacy splat node for GTX 10 series GPUs (asked 2026-12-01, built on branch `legacy-node`, merged): checked
    here as far as an RTX 50 allows; waiting on a tester's training on a GTX 10, which the release needs. See "31. A
-   legacy splat node for GTX 10 series GPUs".
+   legacy splat node for GTX 10 series GPUs". The steps for that machine are the `legacy-node-check` skill
+   (the user runs it on their GTX 10 machine next).
 1. The splats' Clone Patch (E1 on the splats, built 2026-12-01, branch `splat-clone`): a source box, copies
    placed by clicking, Add or Replace. See "32. Clone Patch on the splats". Anchored at the source splats'
    median height (the user, 2026-12-01; branch `clone-anchor`). The Clone Patch selection could also
