@@ -19,9 +19,9 @@ None open.
 0. A legacy splat node for GTX 10 series GPUs (asked 2026-12-01, built on branch `legacy-node`, merged): checked
    here as far as an RTX 50 allows; waiting on a tester's training on a GTX 10, which the release needs. See "31. A
    legacy splat node for GTX 10 series GPUs".
-1. The splats' Clone (E1 on the splats): a source box, copies moved and turned, the spherical harmonics rotated
-   about the vertical. To plan with the user. The Clone Patch selection could also serve the other shape tools
-   (the user's decision 2026-11-29, a later phase).
+1. The splats' Clone Patch (E1 on the splats, planned 2026-12-01, branch `splat-clone`): a source box, copies
+   placed by clicking, Add or Replace. See "32. Clone Patch on the splats". The Clone Patch selection could also
+   serve the other shape tools (the user's decision 2026-11-29, a later phase).
 
 Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix with Straighten's), AF
 (minimatch), and a test of Ignore Sky's mask mode. SplatMe supports WebODM 4.0.0 and later (the user, 2026-11-28):
@@ -5374,3 +5374,41 @@ changed Dockerfile, still trains (100 steps on Brighton Beach). The legacy image
 
 **Left:** the tester's training on a GTX 10 (time, GPU memory, the node's log); the new ghcr.io package made
 public after its first push (the publish job checks it).
+
+### 32. Clone Patch on the splats (planned 2026-12-01)
+
+**The request**: E1 of section 23 on the splats, the later phase the user chose on 2026-11-29 (the source a box,
+copies moved and turned, the spherical harmonics rotated exactly about the vertical).
+
+**Decisions (the user, 2026-12-01):**
+- Copies are placed by clicking, as Edit 3D Model's Clone Patch does: a click puts a copy on the splats under the
+  pointer, the wheel turns it 15 degrees a notch, Up and Down raise it, each click places another.
+- Each copy is **Add** (put over what is there: overlaps blend, Splatshop's way) or **Replace** (the splats inside
+  the copy's box removed first, so a bush or a chimney copies whole), switched while placing.
+
+**Design (to refine while building):**
+- Edit Splats, the panel's tool row: **Clone Patch** after Brush. It adds a source box in the middle of the view
+  (as Add Box does, with its Move, Size and Turn handles and fields), then **Place Copies** starts placing; Done or
+  Escape ends. One edit per placing session, each copy one Undo; **Place More Copies** on the edit in the list.
+- The edit: `{"type": "clonepatch", "source": {center, size, turn} (a box), "copies": [{position [x, y, z], turn,
+  raise, mode: "add" | "replace"}]}`, in the task's projection; `edits.shift` moves the source's centre and each
+  copy's position.
+- What a copy holds: the splats inside the source box that the edits above it keep; the edits below act on the
+  copies too (a Remove box trims one), as on the model. Remove Floaters judges the trained model only: a copy of a
+  splat it removes is removed with it. Colour Adjust changes the copies too.
+- A copy's transform: the source's splats moved from the source box's bottom centre to the clicked point, turned
+  about the vertical, raised. Each splat's rotation is turned (a quaternion product) and its spherical harmonics
+  rotated exactly about z (each band's m and -m pairs by cos and sin of m times the turn; the basis' axes checked
+  against a render, not assumed).
+- The cut (`edits.py`, `training.py`'s shown model) now adds rows: the first edit that does. `keep_mask` becomes a
+  pass over the edits that can append the copies' rows, with the mask of the rows so far.
+- The view (`editor/viewer.js`): each copy previewed as a SplatMesh of the source's splats with the copy's
+  transform, and the edits below it hiding its splats by the same rule (`editShapes.js`).
+- Limits: 50 copies an edit, and a cap on the splats copies add (to choose from the spike's timings).
+
+**First, a spike:** does Spark show a turned copy's view-dependent colour right (its SH turned with the object, or
+not), and how long does a copy's preview take on the check task's 216,865 splats.
+
+**Tests:** Django (the edit checked and shifted; the copies' rows: positions, rotations, SH turned, against a
+reference; Add and Replace; an edit below trimming a copy; the limits), Jest (`editShapes.js`'s copy rule), and a
+live editor-check (placing, Undo, Apply Edits matching the preview).
