@@ -96,12 +96,14 @@ def read_ply(source, with_header=False):
     return (data, header) if with_header else data
 
 
-def crop_ply(source, dest, keep_rows, change=None):
+def crop_ply(source, dest, keep_rows, change=None, extra=None):
     """
     Writes the trainer's .ply with only the gaussians keep_rows keeps: a function of a chunk of its rows (a numpy
     record array, a field per property) and the number of the chunk's first row, that answers which of them stay;
-    change, when given, changes the kept rows of each chunk (a copy) before they are written. Answers (kept, all);
-    nothing is written when it keeps none of them, or all of them with no change.
+    change, when given, changes the kept rows of each chunk (a copy) before they are written. extra: a function of
+    the rows (the whole .ply, mapped) answering rows to add after them (of the same fields, changed too), or None.
+    Answers (kept, all), kept counting the added rows; nothing is written when it keeps none of them and adds none,
+    or all of them with no change and none added.
     """
     data, header = read_ply(source, with_header=True)
     count = len(data)
@@ -109,8 +111,11 @@ def crop_ply(source, dest, keep_rows, change=None):
     for first in range(0, count, ROWS):
         rows = data[first : first + ROWS]
         keep[first : first + ROWS] = keep_rows(rows, first)
-    kept = int(keep.sum())
-    if kept == 0 or (kept == count and change is None):
+    added = extra(data) if extra else None
+    if added is not None and not len(added):
+        added = None
+    kept = int(keep.sum()) + (len(added) if added is not None else 0)
+    if kept == 0 or (kept == count and change is None and added is None):
         return kept, count
     old = b"element vertex %d" % count
     if header.count(old) != 1:
@@ -122,4 +127,9 @@ def crop_ply(source, dest, keep_rows, change=None):
             if change:
                 change(rows)
             f.write(rows.tobytes())
+        if added is not None:
+            added = np.asarray(added, dtype=data.dtype)  # a copy of the same fields
+            if change:
+                change(added)
+            f.write(added.tobytes())
     return kept, count

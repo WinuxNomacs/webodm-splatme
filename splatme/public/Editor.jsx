@@ -2,7 +2,8 @@ import React from 'React';
 import PropTypes from 'prop-types';
 import { _ } from 'webodm/classes/gettext';
 import { request, downloadUrl } from './api';
-import { newBox, cleanRing, editLabel, sizeText, applyText, modelText, MAX_HOLE, MAX_FLOATING, newHistory, recordChange, undoChange, redoChange, floatersStrength, addStroke, colourEdit, colourText, newColour, LARGE_MODEL, MAX_EDITS, STRENGTHS, BRUSH_SIZES, COLOURS } from './editShapes';
+import { newBox, cleanRing, editLabel, sizeText, applyText, modelText, MAX_HOLE, MAX_FLOATING, newHistory, recordChange, undoChange, redoChange, floatersStrength, addStroke, colourEdit, colourText, newColour, LARGE_MODEL, MAX_EDITS, STRENGTHS, BRUSH_SIZES, COLOURS,
+    newCloneSource, MAX_SPLAT_COPIES, MAX_SOURCE_SPLATS, MAX_COPIED_SPLATS } from './editShapes';
 import SizeField from './SizeField';
 import { unitSystem, onUnitSystemChanged, offUnitSystemChanged } from 'webodm/classes/Units';
 import { MEASURES, VOLUME_BASES, leastPoints, measureLines, snapNote, copyText, volumeErrorText } from './measure';
@@ -52,6 +53,11 @@ const PATCH_SHAPES = [
 const PATCH_MODES = [
     ["fill", "Fill", "A copy fills the holes under it; the surface under the rest of it keeps its shape and takes its texture."],
     ["replace", "Replace", "A copy takes the place of what is under it, shape and all: for an object, a piece of roof or a wall."],
+];
+// Clone Patch on the splats: what each copy does to the splats where it lands
+const SPLAT_COPY_MODES = [
+    ["add", "Add", "A copy goes over what is there: where they overlap, the splats blend."],
+    ["replace", "Replace", "A copy first removes what is inside its box where it lands, so an object copies whole."],
 ];
 // The surface brush's modes (the 3D model's Brush): [mode, label, its edit's op, what it does]
 const PAINT_MODES = [
@@ -261,6 +267,10 @@ class EditorPanel extends React.Component {
                 onPatchTurn: (turn, raise) => this.setPatching({turn, raise}),
                 onPatchCopies: this.handlePatchCopies,
                 onPatchEnd: () => this._mounted && this.setState({patching: null}),
+                onClones: clones => this._mounted && this.setState({clones}),
+                onSplatCopies: this.handleSplatCopies,
+                onCopyTurn: (turn, raise) => this.setCopying({turn, raise}),
+                onCopyingEnd: () => this._mounted && this.setState({copying: null}),
                 snap: this.snapPick,
                 // From the state as React will have it: startMeasure tells the first while measure's own change waits
                 onMeasurePoints: points => this._mounted && this.setState(state => ({measuring: state.measuring && {...state.measuring, points}})),
@@ -347,9 +357,9 @@ class EditorPanel extends React.Component {
 
     // The tool in use: "lasso", "brush", "polygon", "line", "measure" or null
     activeTool(){
-        const { lassoing, brushing, drawing, lining, painting, measuring, patching } = this.state;
+        const { lassoing, brushing, drawing, lining, painting, measuring, patching, copying } = this.state;
         return lassoing ? "lasso" : brushing || painting ? "brush" : drawing !== null ? "polygon" : lining ? "line" : measuring ? "measure" :
-            patching ? "patch" : null;
+            patching || copying ? "patch" : null;
     }
 
     // A Measure button: ends the tool in use; starts measuring kind unless it was the measurement being clicked
@@ -495,7 +505,8 @@ class EditorPanel extends React.Component {
         this.viewer.endPaint();
         this.viewer.cancelMeasure();
         this.viewer.endPatch(false);
-        this.setState({lassoing: false, brushing: false, drawing: null, lining: false, painting: null, measuring: null, patching: null});
+        if (this.viewer.endCopying) this.viewer.endCopying(false);
+        this.setState({lassoing: false, brushing: false, drawing: null, lining: false, painting: null, measuring: null, patching: null, copying: null});
     }
 
     // A tool's button: ends the tool in use; starts it unless it was the one in use
@@ -700,6 +711,51 @@ class EditorPanel extends React.Component {
         this.change([...edits, newBox(loaded.frame, this.viewer.viewCentre())], edits.length);
     };
 
+    // Clone Patch on the splats: a source box on what is in the middle of the view, picked to show its handles; Place
+    // Copies then places them
+    addSplatClone = () => {
+        this.endTool();
+        const { edits, loaded, info } = this.state;
+        if (!loaded || !info.can_edit || edits.length >= MAX_EDITS) return;
+        this.change([...edits, newCloneSource(loaded.frame, this.viewer.viewCentre())], edits.length);
+    };
+    startCopying(index){
+        this.endTool();
+        const { edits, info } = this.state;
+        if (!this.viewer || !info.can_edit || !edits[index] || edits[index].type !== "clonepatch") return;
+        const mode = this.lastCopyMode || "add";
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+        this.setState({selected: -1, copying: {index, mode, turn: 0, raise: 0, full: false}});
+        this.viewer.setEdits(edits, -1);
+        this.viewer.startCopying({index, mode});
+    }
+    setCopying(changes){
+        this.setState(state => state.copying ? {copying: {...state.copying, ...changes}} : null);
+    }
+    setCopyMode(mode){
+        this.lastCopyMode = mode;
+        this.setCopying({mode});
+        this.viewer.setCopyMode(mode);
+    }
+    // A copy placed: each one Undo
+    handleSplatCopies = (index, copies, full) => {
+        if (full){
+            this.setCopying({full: true});
+            return;
+        }
+        const edits = this.state.edits.slice();
+        if (!edits[index] || edits[index].type !== "clonepatch") return;
+        edits[index] = {...edits[index], copies};
+        this.change(edits, -1);
+    };
+    // What a Clone Patch takes and adds, as the view last said, and whether it is within the limits
+    cloneState(index){
+        const found = (this.state.clones || []).find(c => c.index === index);
+        if (!found) return null;
+        const added = (this.state.clones || []).reduce((sum, c) => sum + c.splats * c.copies, 0);
+        return {...found, tooBig: found.splats > MAX_SOURCE_SPLATS, tooMany: added > MAX_COPIED_SPLATS};
+    }
+
     // A Repair button: the surface brush in its mode, Straighten's line to click, or a box doing its op in the middle
     // of the view
     addRepair(op){
@@ -842,14 +898,16 @@ class EditorPanel extends React.Component {
             return;
         }
         const index = this.state.selected;
-        const box = {...this.state.edits[index]};
+        const edit = this.state.edits[index];
+        // A Clone Patch's fields are its source box's
+        const box = edit.type === "clonepatch" ? {...edit.source} : {...edit};
         if (field === "turn") box.turn = ((value % 360) + 360) % 360;
         else {
             box[field] = box[field].slice();
             box[field][axis] = value;
         }
         const edits = this.state.edits.slice();
-        edits[index] = box;
+        edits[index] = edit.type === "clonepatch" ? {...edit, source: box} : box;
         // A field's typing is one Undo step, as a box's drag is
         const now = Date.now();
         const merge = this.fieldKey === index + key && now - this.fieldTime < 1000;
@@ -956,6 +1014,51 @@ class EditorPanel extends React.Component {
                         <tr><th>{_("Turn")}</th><td>{field("turn", "", box.turn, 1)}</td><td colSpan="2">{_("degrees")}</td></tr>
                     </tbody>
                 </table>
+            </div>
+        );
+    }
+
+    // A Clone Patch on the splats picked in the list: its source box's handles and fields, what it takes, Place Copies
+    renderCloneFields(index, edit){
+        const state = this.cloneState(index);
+        const splats = state ? state.splats : null;
+        return (
+            <div className="splatme-editor-clone">
+                <p>{_("Put the box's middle on the surface of the good patch, round what to copy. A copy's middle goes where you click.")}</p>
+                {this.renderBoxFields(edit.source)}
+                <p className="splatme-editor-patch-state">
+                    {splats === null ? "" : splats === 0 ? _("The box holds no splats: move it over the good patch.") :
+                        state.tooBig ? _("The box holds more than") + " " + MAX_SOURCE_SPLATS.toLocaleString("en-US") + " " + _("splats: make it smaller.") :
+                        _("It copies") + " " + splats.toLocaleString("en-US") + " " + (splats === 1 ? _("splat") : _("splats")) + "."}
+                    {state && state.tooMany ? " " + _("The copies add more than") + " " + MAX_COPIED_SPLATS.toLocaleString("en-US") + " " + _("splats: Update the Model would refuse them.") : ""}
+                </p>
+                <button type="button" className="btn btn-sm btn-primary" disabled={!splats || (state && state.tooBig) || edit.copies.length >= MAX_SPLAT_COPIES}
+                        onClick={() => this.startCopying(index)}>
+                    <i className="fa fa-clone fa-fw"></i> {edit.copies.length ? _("Place More Copies") : _("Place Copies")}
+                </button>
+            </div>
+        );
+    }
+
+    // While copies are placed on the splats: Add or Replace, what each does, the turn and height, and Done
+    renderCopying(){
+        const { mode, turn, raise, full, index } = this.state.copying;
+        const edit = this.state.edits[index];
+        const copies = edit ? edit.copies.length : 0;
+        return (
+            <div className="alert alert-info splatme-editor-drawing splatme-editor-patch">
+                <div className="btn-group btn-group-sm splatme-editor-brush-mode" role="group" aria-label={_("What a copy does")}>
+                    {SPLAT_COPY_MODES.map(([m, label]) =>
+                        <button key={m} type="button" className={"btn " + (mode === m ? "btn-primary" : "btn-default")} aria-pressed={mode === m}
+                                onClick={() => this.setCopyMode(m)}>{_(label)}</button>)}
+                </div>
+                <p>{_(SPLAT_COPY_MODES.find(([m]) => m === mode)[2])}</p>
+                <p>{_("Move the pointer over the splats: the copy follows it. Click to place it; the wheel turns it, Up and Down raise and lower it. Drag turns the view, right-drag moves it, Shift+wheel zooms.")}</p>
+                <p className="splatme-editor-patch-state">{_("Turn")}: {turn}°, {_("Height")}: {raise >= 0 ? "+" : ""}{Math.round(raise * 100)} cm. {copies === 1 ? _("1 copy placed.") : copies + " " + _("copies placed.")}</p>
+                {full ? <p className="text-warning">{_("An edit holds at most 50 copies: press Done, then start another.")}</p> : ""}
+                <div className="splatme-editor-drawing-actions">
+                    <button type="button" className="btn btn-sm btn-primary" onClick={() => this.endTool()}>{_("Done")}</button>
+                </div>
             </div>
         );
     }
@@ -1151,7 +1254,8 @@ class EditorPanel extends React.Component {
             <ul className="list-group splatme-editor-list">
                 {edits.map((edit, i) => (
                     <li key={i} className={"list-group-item" + (i === selected ? " active" : "")}>
-                        <a href="javascript:void(0)" onClick={() => this.select(i)} title={edit.type === "box" ? _("Show this box's handles and fields") : edit.type === "colour" ? _("Show its sliders") : ""}>
+                        <a href="javascript:void(0)" onClick={() => this.select(i)} title={edit.type === "box" ? _("Show this box's handles and fields") : edit.type === "colour" ? _("Show its sliders") :
+                            edit.type === "clonepatch" && !this.isModel() ? _("Show its source box's handles and fields") : ""}>
                             <i className={"fa fa-fw " + ICONS[edit.type]}></i> {edit.type === "floating" ? this.floatingLabel() : edit.type === "holes" ? this.holesLabel() : editLabel(edit, this.floatersCount(edit))}
                         </a>
                         {(edit.type === "lasso" || edit.type === "brush") && edit.camera && this.viewer ?
@@ -1167,8 +1271,8 @@ class EditorPanel extends React.Component {
                             edit.type === "paint" ? <span className="splatme-editor-item-note">{_(PAINT_NOTES[edit.op === "raise" && edit.amount < 0 ? "lower" : edit.op])}</span> :
                             edit.type === "clonepatch" ?
                                 <span className="splatme-editor-item-note">
-                                    {_("Copies its outlined patch")}{" "}
-                                    {info.can_edit ? <button type="button" className="btn btn-xs btn-default" onClick={() => this.startPatching(i)}>
+                                    {this.isModel() ? _("Copies its outlined patch") : _("Copies the splats in its box")}{" "}
+                                    {info.can_edit ? <button type="button" className="btn btn-xs btn-default" onClick={() => (this.isModel() ? this.startPatching(i) : this.startCopying(i))}>
                                         <i className="fa fa-clone fa-fw"></i> {_("Place More Copies")}
                                     </button> : null}
                                 </span> :
@@ -1253,6 +1357,7 @@ class EditorPanel extends React.Component {
         const toolClass = name => "btn btn-sm " + (tool === name ? "btn-primary active" : "btn-default");
         const applying = !!apply && apply.state === "applying";
         const box = selected >= 0 && edits[selected] && edits[selected].type === "box" ? edits[selected] : null;
+        const clone = !this.isModel() && selected >= 0 && edits[selected] && edits[selected].type === "clonepatch" ? edits[selected] : null;
         const colour = selected >= 0 && edits[selected] && edits[selected].type === "colour" ? edits[selected] : null;
         const stepped = selected >= 0 && edits[selected] && OP_STEPS[stepsOf(edits[selected])] ? edits[selected] : null;
         return (
@@ -1274,6 +1379,11 @@ class EditorPanel extends React.Component {
                             title={_("Paint over what to remove, or what to bring back: everything under the brush on screen, through to the back (B)")}>
                         <i className="fa fa-paint-brush fa-fw"></i> {_("Brush")}
                     </button>
+                    {this.isModel() ? "" :
+                        <button type="button" className={toolClass("patch")} disabled={busy && tool !== "patch"} onClick={this.addSplatClone}
+                                title={_("A box round a good patch of splats, then copies of it placed with clicks, over what to cover or replace")}>
+                            <i className="fa fa-clone fa-fw"></i> {_("Clone Patch")}
+                        </button>}
                     {this.isModel() ?
                         <button type="button" className="btn btn-sm btn-default" disabled={busy || this.hasFloaters()}
                                 onClick={this.addFloaters} title={_("Remove the small pieces of surface apart from the rest of the model")}>
@@ -1321,6 +1431,7 @@ class EditorPanel extends React.Component {
                     </div> : ""}
                 {this.state.painting ? this.renderPainting() : ""}
                 {this.state.patching ? this.renderPatching() : ""}
+                {this.state.copying ? this.renderCopying() : ""}
                 {brushing ?
                     <div className="alert alert-info splatme-editor-drawing">
                         <div className="btn-group btn-group-sm splatme-editor-brush-mode" role="group" aria-label={_("What the brush does")}>
@@ -1366,6 +1477,7 @@ class EditorPanel extends React.Component {
                 {this.renderList()}
                 {this.state.floatersError ? <p className="text-danger">{_("The floaters could not be found:")} {this.state.floatersError}</p> : ""}
                 {box && canEdit ? this.renderBoxFields(box) : ""}
+                {clone && canEdit ? this.renderCloneFields(selected, clone) : ""}
                 {colour && canEdit ? this.renderColourFields(selected, colour) : ""}
                 {stepped && canEdit ? this.renderOpFields(selected, stepped) : ""}
                 {info.can_edit ?

@@ -5,10 +5,11 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
-import { SparkRenderer, SplatMesh, utils } from "@sparkjsdev/spark";
+import { SparkRenderer, SplatMesh, PackedSplats, utils } from "@sparkjsdev/spark";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
-import { keepMask, boundaryMask, framing, round, strokeRing, brushStroke, colourEdit, colourMatrix, plyPositions, BRUSH_SIZES } from "../editShapes.js";
+import { keepMask, boundaryMask, framing, round, strokeRing, brushStroke, colourEdit, colourMatrix, plyPositions, BRUSH_SIZES,
+    splatCopies, copyPlace, copyBox, MAX_SPLAT_COPIES } from "../editShapes.js";
 import { cloneSource, copyMatrix, MAX_COPIES } from "../meshEdits.js";
 import { SNAP_PIXELS, pixelWidth } from "../measure.js";
 
@@ -92,7 +93,10 @@ function lineMaterial(color){
 // finished, onLineEnd() when tracing stops and onLineChange(index, points) when a point is dragged; for Measure,
 // snap(pick) (a promise of {point, snapped}: the pick {hit, origin, direction, radius} moved onto the point cloud),
 // onMeasurePoints(points) as they are clicked, onMeasure(kind, points) when a measurement is finished and
-// onMeasureEnd() when measuring stops
+// onMeasureEnd() when measuring stops; for Clone Patch on the splats, onClones(list) when the edits shown change
+// ({index, splats, copies, added}: each Clone Patch's edit, its source's splats, its copies and the splats they
+// show), onSplatCopies(index, copies, full) when a click places a copy (full: MAX_SPLAT_COPIES were placed already),
+// onCopyTurn(turn, raise) and onCopyingEnd() when placing stops
 export function createViewer(container, handlers){
     const colors = {
         keep: themeColor(container, "theme-background-success", "backgroundColor"),
@@ -117,6 +121,10 @@ export function createViewer(container, handlers){
     scene.add(transform.getHelper());
 
     let mesh = null, xs, ys, zs, opacity, shown, keep, base = null, frame = null, floaters = null;
+    // Clone Patch on the splats: each copy shown as a mesh of its source's splats, placed as the copy, the splats
+    // the edits below remove hidden ({index, source, meshes: [{mesh, packed}]} for each Clone Patch); the clones
+    // keepMask last found; and placing copies: {index, mode, turn, raise, at: the splat under the pointer, ghost}
+    let copyViews = [], clonesShown = [], copying = null;
     // The task's textured model, when this view shows it instead of splats: {group, meshes, pieces, surface, kept}
     let model = null;
     let loadingWorker = null;  // the model's worker while it loads, before model has it
@@ -691,7 +699,10 @@ export function createViewer(container, handlers){
             return;
         }
         if (!mesh) return;
-        keepMask(xs, ys, zs, edits, keep, base, floaters);
+        const clones = [];
+        keepMask(xs, ys, zs, edits, keep, base, floaters, clones);
+        clonesShown = clones;
+        syncCopies(clones);
         const packed = mesh.packedSplats.packedArray, encoding = mesh.packedSplats.splatEncoding;
         let changed = false;
         for (let i = 0; i < keep.length; i++){
@@ -723,6 +734,200 @@ export function createViewer(container, handlers){
         }
         colourShown = key;
         return true;
+    }
+
+    // A mesh of the model's splats numbered in source, their own SH included, as Spark packs them (its PackedSplats:
+    // four words a splat, and two, four and four for its SH's three degrees)
+    function sourcePacked(source){
+        const from = mesh.packedSplats, m = source.length;
+        const packed = new PackedSplats({splatEncoding: from.splatEncoding});
+        const words = packed.ensureSplats(m);
+        for (let p = 0; p < m; p++) words.set(from.packedArray.subarray(source[p] * 4, source[p] * 4 + 4), p * 4);
+        [[1, "sh1", 2], [2, "sh2", 4], [3, "sh3", 4]].forEach(([level, name, stride]) => {
+            const sh = from.extra && from.extra[name];
+            if (!sh) return;
+            const out = packed.ensureSplatsSh(level, m);
+            for (let p = 0; p < m; p++) out.set(sh.subarray(source[p] * stride, source[p] * stride + stride), p * stride);
+        });
+        packed.numSplats = m;
+        return packed;
+    }
+    function copyMesh(source){
+        const packed = sourcePacked(source);
+        const shown = new SplatMesh({packedSplats: packed, splatEncoding: mesh.packedSplats.splatEncoding});
+        scene.add(shown);
+        return {mesh: shown, packed};
+    }
+    function dropCopyMesh(item){
+        scene.remove(item.mesh);
+        item.mesh.dispose();
+    }
+    function placeCopy(item, edit, copy){
+        const place = copyPlace(edit, copy);
+        item.mesh.position.set(...place.offset);
+        item.mesh.rotation.set(0, 0, place.turn);
+        item.mesh.updateMatrixWorld();
+    }
+    // A copy's splats as the model's are shown: those keep leaves at their trained opacity, the colours adjusted
+    function paintCopy(item, source, keep){
+        const packed = item.packed.packedArray, encoding = item.packed.splatEncoding;
+        const adjust = colourEdit(edits);
+        const { m, t } = adjust ? colourMatrix(adjust) : {m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0]};
+        for (let p = 0; p < source.length; p++){
+            const i = source[p], j = 3 * i;
+            utils.setPackedSplatOpacity(packed, p, keep && keep[p] ? opacity[i] : 0, encoding);
+            const r = rgb[j], g = rgb[j + 1], b = rgb[j + 2];
+            utils.setPackedSplatRgb(packed, p, m[0] * r + m[1] * g + m[2] * b + t[0], m[3] * r + m[4] * g + m[5] * b + t[1],
+                m[6] * r + m[7] * g + m[8] * b + t[2], encoding);
+        }
+        item.packed.needsUpdate = true;
+        item.mesh.updateVersion();
+    }
+    function sameNumbers(a, b){
+        if (a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+        return true;
+    }
+    // The copies of the edits shown, as meshes: those of a Clone Patch whose source is unchanged kept and moved
+    function syncCopies(clones){
+        const found = splatCopies(xs, ys, zs, edits, clones, floaters);
+        const next = [];
+        for (const {index, source, copies} of found){
+            const at = copyViews.findIndex(v => v.index === index && sameNumbers(v.source, source));
+            const old = at >= 0 ? copyViews.splice(at, 1)[0] : null;
+            const view = {index, source, meshes: []};
+            copies.forEach(({copy, keep}, j) => {
+                const item = old && old.meshes[j] ? old.meshes[j] : (source.length ? copyMesh(source) : null);
+                if (!item) return;
+                placeCopy(item, edits[index], copy);
+                paintCopy(item, source, keep);
+                item.keep = keep;
+                view.meshes.push(item);
+            });
+            if (old) old.meshes.slice(view.meshes.length).forEach(dropCopyMesh);
+            next.push(view);
+        }
+        for (const view of copyViews) view.meshes.forEach(dropCopyMesh);
+        copyViews = next;
+        if (handlers.onClones){
+            handlers.onClones(found.map(({index, source, copies}) => ({index, splats: source.length, copies: copies.length,
+                added: copies.reduce((sum, c) => sum + c.keep.reduce((a, b) => a + b, 0), 0)})));
+        }
+        if (copying) refreshGhost();
+    }
+    function repaintCopies(){
+        for (const view of copyViews) for (const item of view.meshes) paintCopy(item, view.source, item.keep);
+    }
+
+    // Placing a Clone Patch's copies on the splats: a click puts one on the splat under the pointer, the wheel turns it,
+    // Up and Down raise it; a ghost of the copy, and its box, follow the pointer
+    function startCopying(options){
+        endPatch(false);
+        endCopying(false);
+        if (!mesh || !edits[options.index] || edits[options.index].type !== "clonepatch") return;
+        copying = {index: options.index, mode: options.mode || "add", turn: 0, raise: 0, at: null, ghost: null, box: null, queued: false};
+        refreshGhost();
+    }
+    function endCopying(tell = true){
+        if (!copying) return;
+        if (copying.ghost) dropCopyMesh(copying.ghost);
+        if (copying.box){
+            clearGroup(copying.box);
+            scene.remove(copying.box);
+        }
+        copying = null;
+        if (tell && handlers.onCopyingEnd) handlers.onCopyingEnd();
+    }
+    function setCopyMode(mode){
+        if (!copying) return;
+        copying.mode = mode;
+        moveGhost();
+    }
+    // The ghost: a mesh of the source's splats as the edits above leave them
+    function refreshGhost(){
+        const clone = clonesShown.find(c => c.index === copying.index);
+        const source = clone ? clone.source : new Int32Array(0);
+        if (copying.ghost && sameNumbers(copying.ghost.source, source)) return moveGhost();
+        if (copying.ghost) dropCopyMesh(copying.ghost);
+        copying.ghost = null;
+        if (source.length){
+            copying.ghost = {...copyMesh(source), source};
+            paintCopy(copying.ghost, source, new Uint8Array(source.length).fill(1));
+        }
+        moveGhost();
+    }
+    function ghostCopy(){
+        return copying && copying.at ? {position: copying.at.map(round4), turn: copying.turn, raise: round4(copying.raise), mode: copying.mode} : null;
+    }
+    function moveGhost(){
+        if (!copying) return;
+        const edit = edits[copying.index], copy = ghostCopy();
+        if (copying.box){
+            clearGroup(copying.box);
+            scene.remove(copying.box);
+            copying.box = null;
+        }
+        if (copying.ghost) copying.ghost.mesh.visible = !!copy;
+        if (!copy || !edit) return;
+        if (copying.ghost) placeCopy(copying.ghost, edit, copy);
+        const box = copyBox(edit, copy);
+        copying.box = new THREE.Group();
+        const outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
+            lineMaterial(copy.mode === "replace" ? colors.remove : colors.keep));
+        outline.renderOrder = 10;
+        copying.box.add(outline);
+        copying.box.position.set(...box.center);
+        copying.box.scale.set(...box.size);
+        copying.box.rotation.set(0, 0, box.turn * Math.PI / 180);
+        scene.add(copying.box);
+    }
+    function onCopyingMove(event){
+        copying.last = {clientX: event.clientX, clientY: event.clientY};
+        if (copying.queued) return false;
+        copying.queued = true;
+        requestAnimationFrame(() => {
+            if (!copying) return;
+            copying.queued = false;
+            const best = splatUnder(copying.last);
+            copying.at = best >= 0 ? [xs[best], ys[best], zs[best]] : null;
+            moveGhost();
+        });
+        return false;  // the view still turns under a drag
+    }
+    function onCopyingUp(event){
+        const click = pointer.down && event.button === 0 && Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) <= CLICK_PIXELS;
+        pointer.down = false;
+        if (!click) return true;
+        const best = splatUnder(event);
+        if (best >= 0) copying.at = [xs[best], ys[best], zs[best]];
+        const copy = ghostCopy(), edit = edits[copying.index];
+        if (!copy || !edit) return true;
+        if (edit.copies.length >= MAX_SPLAT_COPIES){
+            if (handlers.onSplatCopies) handlers.onSplatCopies(copying.index, edit.copies, true);
+            return true;
+        }
+        if (handlers.onSplatCopies) handlers.onSplatCopies(copying.index, [...edit.copies, copy], false);
+        return true;
+    }
+    function onCopyingWheel(event){
+        if (event.shiftKey) return false;
+        const delta = event.deltaY || event.deltaX;
+        if (!delta) return true;
+        copying.turn = ((copying.turn + (delta < 0 ? PATCH_TURN : -PATCH_TURN)) % 360 + 360) % 360;
+        if (copying.turn > 180) copying.turn -= 360;
+        moveGhost();
+        if (handlers.onCopyTurn) handlers.onCopyTurn(copying.turn, copying.raise);
+        return true;
+    }
+    function onCopyingKey(event){
+        if (!copying || (event.target.closest && event.target.closest("input, textarea, select"))) return;
+        if (event.key === "Escape") endCopying();
+        else if (event.key === "ArrowUp" || event.key === "ArrowDown"){
+            event.preventDefault();
+            copying.raise = round4(copying.raise + (event.key === "ArrowUp" ? PATCH_RAISE : -PATCH_RAISE));
+            moveGhost();
+            if (handlers.onCopyTurn) handlers.onCopyTurn(copying.turn, copying.raise);
+        }
     }
 
     function queueMask(){
@@ -813,7 +1018,7 @@ export function createViewer(container, handlers){
         handles = edits.map((edit, i) => {
             // Floaters, Colour Adjust and the model's whole-model edits have no shape: an empty group keeps the
             // handles numbered as the edits
-            const object = edit.type === "box" ? boxObject(edit) : edit.type === "lasso" ? lassoObject(edit) :
+            const object = edit.type === "box" ? boxObject(edit) : edit.type === "clonepatch" ? boxObject({...edit.source, keep: true}) : edit.type === "lasso" ? lassoObject(edit) :
                 edit.type === "brush" ? brushObject(edit) : edit.type === "polygon" ? polygonObject(edit) : new THREE.Group();
             // Only the edit picked in the list shows its shape: the others show only in what they hide
             object.visible = i === selected;
@@ -830,7 +1035,7 @@ export function createViewer(container, handlers){
             const square = sourceObject({source: picked.source, patch: 2 * picked.strokes[0].radius});
             if (square) shapes.add(square);
         }
-        if (selected >= 0 && edits[selected] && edits[selected].type === "box") transform.attach(handles[selected]);
+        if (selected >= 0 && edits[selected] && (edits[selected].type === "box" || edits[selected].type === "clonepatch")) transform.attach(handles[selected]);
     }
 
     // Straighten's traced line through its points, each a dot, and dashed, the straight line it is moved onto (its
@@ -1136,6 +1341,11 @@ export function createViewer(container, handlers){
     // The wheel while painting: sizes the brush; with Shift, zooms the view (as the wheel does otherwise). Caught
     // before the view's controls see it.
     function onWheel(event){
+        if (copying && onCopyingWheel(event)){
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+        }
         if (patch && onPatchWheel(event)){
             event.preventDefault();
             event.stopPropagation();
@@ -1372,12 +1582,13 @@ export function createViewer(container, handlers){
         const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(object.quaternion);
         const turn = Math.atan2(axis.y, axis.x);
         object.rotation.set(0, 0, turn);
-        const box = {
-            ...edits[index],
+        const placed = {
             center: object.position.toArray().map(round),
             size: object.scale.toArray().map(v => Math.max(round(Math.abs(v)), 0.01)),
             turn: round(((turn * 180 / Math.PI) % 360 + 360) % 360)
         };
+        // A Clone Patch's handles move its source
+        const box = edits[index].type === "clonepatch" ? {...edits[index], source: placed} : {...edits[index], ...placed};
         edits[index] = box;
         queueMask();
         if (handlers.onBoxChange) handlers.onBoxChange(index, box);
@@ -1477,6 +1688,7 @@ export function createViewer(container, handlers){
         return [event.clientX - rect.left, event.clientY - rect.top];
     }
     function onPointerMove(event){
+        if (copying && onCopyingMove(event)) return;
         if (patch && onPatchMove(event)) return;
         if (paint){
             onPaintMove(event);
@@ -1556,6 +1768,7 @@ export function createViewer(container, handlers){
         pointer.down = true;
     }
     function onPointerUp(event){
+        if (copying && onCopyingUp(event)) return;
         if (patch && onPatchUp(event)) return;
         if (paint){
             onPaintUp(event);
@@ -1724,6 +1937,7 @@ export function createViewer(container, handlers){
     }
     function onKey(event){
         onPatchKey(event);
+        onCopyingKey(event);
         if (measuring && !(event.target.closest && event.target.closest("input, textarea, select"))){
             if (event.key === "Escape") cancelMeasure();
             else if (event.key === "Enter") finishMeasure();
@@ -1885,7 +2099,12 @@ export function createViewer(container, handlers){
     }
     // A live check that sets window.__splatmeCamera to an object gets goTo and the framing in it: both tabs looked at
     // from the same places
-    if (window.__splatmeCamera) Object.assign(window.__splatmeCamera, {goTo, frame: () => frame});
+    // and copies(): Clone Patch's copy meshes as shown (their splats, those shown, place, whether Spark has them ready)
+    if (window.__splatmeCamera) Object.assign(window.__splatmeCamera, {goTo, frame: () => frame, copies: () => [...copyViews.flatMap(v => v.meshes),
+        ...(copying && copying.ghost ? [{...copying.ghost, keep: null, ghost: true}] : [])].map(item => ({ghost: !!item.ghost,
+        splats: item.packed.numSplats, shown: item.keep ? item.keep.reduce((a, b) => a + b, 0) : null, visible: item.mesh.visible,
+        position: item.mesh.position.toArray(), initialized: item.mesh.isInitialized, inScene: !!item.mesh.parent,
+        sh: Object.keys(item.packed.extra || {}), maxSplats: item.packed.maxSplats}))});
 
     return {
         // The model at url, loaded whole, with what the task's boundary leaves out hidden (boundary: polygons of
@@ -2042,6 +2261,7 @@ export function createViewer(container, handlers){
                 if (mesh && recolour(mesh.packedSplats.packedArray, mesh.packedSplats.splatEncoding)){
                     mesh.packedSplats.needsUpdate = true;
                     mesh.updateVersion();
+                    repaintCopies();
                 }
             });
         },
@@ -2074,14 +2294,19 @@ export function createViewer(container, handlers){
         },
         // How many splats the edits leave
         keptCount(){
-            return shown ? shown.reduce((a, b) => a + b, 0) : 0;
+            const copied = copyViews.reduce((sum, v) => sum + v.meshes.reduce((s, item) => s + item.keep.reduce((a, b) => a + b, 0), 0), 0);
+            return shown ? shown.reduce((a, b) => a + b, 0) + copied : 0;
         },
+        startCopying, endCopying, setCopyMode,
         startMeasure, cancelMeasure, finishMeasure, undoMeasurePoint, setMeasurements,
         viewCentre, startPatch, setPatchShape, setPatchDepth, setPatchMode, placePatch, endPatch, finishPatchPolygon, undoPatchCorner,
         startPolygon, cancelPolygon, finishPolygon, startLasso, cancelLasso, startLine, cancelLine, finishLine, undoLinePoint, startPaint, setPaint, endPaint, startBrush, setBrushSize, setBrushRestore, endBrush, goTo, frameView, topView,
         dispose(){
             stopped.abort();
             endPatch(false);
+            endCopying(false);
+            for (const view of copyViews) view.meshes.forEach(dropCopyMesh);
+            copyViews = [];
             if (depthControl.parentNode) depthControl.parentNode.removeChild(depthControl);
             if (loadingWorker) loadingWorker.terminate();
             renderer.setAnimationLoop(null);

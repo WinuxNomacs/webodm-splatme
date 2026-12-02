@@ -49,6 +49,15 @@ the task's boundary when the model was trained with **Crop to Boundary**.
     took it out. It never brings back what **Crop to Boundary** leaves out. Switching between **Remove** and
     **Restore** starts a new edit in the list.
 
+- **Clone Patch**: copies a good patch of splats over what should be covered or replaced. It adds a box over what
+  is in the middle of the view, with the same handles and fields as a box's: put the box's middle on the surface of
+  the good patch, round what to copy (the panel says how many splats it copies, up to 200,000). **Place Copies**
+  then puts a copy, whose middle is the box's, on the splat under the pointer at each click; the wheel turns it,
+  Up and Down raise and lower it, and **Done** (or Escape) ends. **Add** puts a copy over what is there, the
+  splats blending where they overlap; **Replace** first removes what is inside its box where it lands, so an
+  object copies whole. Each copy is one **Undo**; an edit holds 50 copies, and **Place More Copies**, in the
+  list, adds to it. A copy takes the splats as the edits above it leave them, and the edits below it act on the
+  copies too. Only the trained splats are copied, never another Clone Patch's copies.
 - **Remove Floaters**: removes the splats far from the rest and the oversized ones (the smears and streaks across
   the sky), judged on the whole trained model. Its strength, in the list, is **Light**, **Medium** (the start) or
   **Strong**; the list says how many splats it removes besides those **Crop to Boundary** already leaves out. A

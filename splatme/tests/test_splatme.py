@@ -2655,6 +2655,20 @@ class TestSplatMe(BootTestCase):
         self.put_edits(task, [self.brush([self.line()], camera=None)])
         self.assertNotIn("restore", self.client.get(self.edits_url(task)).data["edits"][0])
 
+    def test_apply_edits_adds_a_clone_patchs_copies_after_the_trained_splats(self):
+        task, header, rows = self.trained_task()  # at (0, 0), (3, 0), (0.5, -0.5), (0, -1.5), all at z 5
+        clone = {"type": "clonepatch", "source": {"center": [0, 0, 5], "size": [0.4, 0.4, 1], "turn": 0},
+                 "copies": [{"position": [3, 0, 5], "turn": 0, "raise": 0.4, "mode": "replace"},
+                            {"position": [10, 0, 5], "turn": 0, "raise": 0, "mode": "add"}]}  # fmt: skip
+        res = self.put_edits(task, [clone])
+        self.assertEqual(res.status_code, 200, res.data)
+        self.apply(task)
+        self.assertEqual(self.status(task)["apply"]["state"], "completed", self.status(task)["apply"])
+        # Row 1 replaced by the first copy of row 0; both copies after the trained splats
+        copies = rows[[0, 0]].copy()
+        copies[:, 0], copies[:, 2] = [3, 10], [5.4, 5]  # x and z (its box raised with it still holds row 1)
+        self.assertEqual(self.converted, [header.replace(b"vertex 4", b"vertex 5") + rows[[0, 2, 3]].tobytes() + copies.tobytes()])
+
     def test_a_brush_with_bad_strokes_size_or_view_is_refused(self):
         task, _, _ = self.trained_task()
         for edit, reason in [
@@ -4003,3 +4017,134 @@ class TestMeasure(BootTestCase):
         self.assertIsNone(measure.nearest_on_ray(points[2:3], origin, direction, np.array([0.0, 0, 0]), 0.02, 0.25))
         self.assertIsNone(measure.nearest_on_ray(np.empty((0, 3)), origin, direction, np.array([0.0, 0, 0]), 0.02, 0.25))
 
+
+
+class TestClonePatchOnSplats(BootTestCase):
+    """Clone Patch on Edit Splats (edits.py): a source box's splats copied, each copy moved, turned about the vertical
+    and raised, Add or Replace; the edits below a copy trim it."""
+
+    # The real spherical harmonics as gsplat, OpenSplat and Spark evaluate them (Spark's shader, bands 1 to 3), written
+    # out here apart from edits.py: a copy's light that changes with the view must turn with it
+    @staticmethod
+    def basis(d):
+        x, y, z = d
+        xx, yy, zz = x * x, y * y, z * z
+        return np.array([
+            -0.4886025 * y, 0.4886025 * z, -0.4886025 * x,
+            1.0925484 * x * y, -1.0925484 * y * z, 0.3153915 * (2 * zz - xx - yy), -1.0925484 * x * z,
+            0.5462742 * (xx - yy),
+            -0.5900436 * y * (3 * xx - yy), 2.8906114 * x * y * z, -0.4570458 * y * (4 * zz - xx - yy),
+            0.3731763 * z * (2 * zz - 3 * xx - 3 * yy), -0.4570458 * x * (4 * zz - xx - yy), 1.4453057 * z * (xx - yy),
+            -0.5900436 * x * (xx - 3 * yy),
+        ])  # fmt: skip
+
+    def rows(self, points):
+        """Gaussians at these x, y, z with a scale, a rotation, colours and degree 3's 45 f_rest, each different."""
+        names = (["x", "y", "z", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3", "opacity",
+                  "f_dc_0", "f_dc_1", "f_dc_2"] + [f"f_rest_{i}" for i in range(45)])  # fmt: skip
+        rows = np.zeros(len(points), dtype=[(n, "<f4") for n in names])
+        rng = np.random.default_rng(7)
+        for i, (x, y, z) in enumerate(points):
+            rows[i]["x"], rows[i]["y"], rows[i]["z"] = x, y, z
+        for name in names[3:]:
+            rows[name] = rng.uniform(-1, 1, len(points))
+        return rows
+
+    def clone(self, center, size, copies, turn=0):
+        return {"type": "clonepatch", "source": {"center": list(center), "size": list(size), "turn": turn},
+                "copies": [{"position": list(c[0]), "turn": c[1], "raise": c[2], "mode": c[3]} for c in copies]}  # fmt: skip
+
+    def test_a_clone_patch_is_checked_and_moved_with_the_projection(self):
+        edit = self.clone((1, 2, 3), (2, 2, 2), [((10, 20, 3), 450, 0.5, "add")], turn=-30)
+        (clean,) = edits.clean([edit])
+        self.assertEqual(clean["source"], {"center": [1, 2, 3], "size": [2, 2, 2], "turn": 330})
+        self.assertEqual(clean["copies"], [{"position": [10, 20, 3], "turn": 90, "raise": 0.5, "mode": "add"}])
+        (moved,) = edits.shift([clean], 100, 200)
+        self.assertEqual(moved["source"]["center"], [101, 202, 3])
+        self.assertEqual(moved["copies"][0]["position"], [110, 220, 3])
+        self.assertEqual(clean["source"]["center"], [1, 2, 3])  # the stored one is not changed
+        self.assertEqual(edits.clean([{**edit, "copies": []}])[0]["copies"], [])  # its source set up, no copy yet
+        good = ((0, 0, 0), 0, 0, "add")
+        for bad, reason in [
+            ({**edit, "source": None}, "source must be a box"),
+            ({**edit, "source": {**edit["source"], "size": [1, 0, 1]}}, "size must be more than 0"),
+            ({**edit, "copies": None}, "at most 50 copies"),
+            (self.clone((0, 0, 0), (1, 1, 1), [good] * 51), "at most 50 copies"),
+            (self.clone((0, 0, 0), (1, 1, 1), [((0, 0, 0), 0, 0, "blend")]), "Add or Replace"),
+            (self.clone((0, 0, 0), (1, 1, 1), [((0, 0), 0, 0, "add")]), "position must be 3 numbers"),
+            (self.clone((0, 0, 0), (1, 1, 1), [((0, 0, 0), 0, 21, "add")]), "raise must be from -20 to 20"),
+        ]:
+            with self.assertRaises(edits.EditsError) as raised:
+                edits.clean([bad])
+            self.assertIn(reason, str(raised.exception), bad)
+
+    def test_a_copy_is_its_sources_splats_moved_to_the_click_turned_and_raised(self):
+        rows = self.rows([(0, 0, 0), (1, 0, 0.5), (5, 5, 0)])  # the third is outside the source
+        (edit,) = edits.clean([self.clone((0.5, 0, 0), (2, 2, 2), [((10, 20, 3), 90, 0.25, "add")])])
+        out = edits.copies(rows, [edit])
+        self.assertEqual(len(out), 2)
+        # About the source's middle (0.5, 0, 0) to (10, 20, 3.25), turned a quarter counter-clockwise
+        np.testing.assert_allclose(np.stack([out["x"], out["y"], out["z"]], axis=1),
+                                   [[10, 19.5, 3.25], [10, 20.5, 3.75]], atol=1e-5)  # fmt: skip
+        for name in ("scale_0", "scale_1", "scale_2", "opacity", "f_dc_0", "f_dc_1", "f_dc_2"):
+            np.testing.assert_array_equal(out[name], rows[name][:2])
+        # Each splat's rotation turned with it: the quarter turn about z times its own (w, x, y, z)
+        c, s = math.cos(math.pi / 4), math.sin(math.pi / 4)
+        for got, row in zip(out, rows[:2], strict=True):
+            w, x, y, z = (float(row[f"rot_{i}"]) for i in range(4))
+            expected = [c * w - s * z, c * x - s * y, c * y + s * x, c * z + s * w]
+            np.testing.assert_allclose([got[f"rot_{i}"] for i in range(4)], expected, atol=1e-6)
+
+    def test_a_copys_light_that_changes_with_the_view_turns_with_it(self):
+        rows = self.rows([(0, 0, 0)])
+        for turn in (90, 33, -140):
+            (edit,) = edits.clean([self.clone((0, 0, 0), (1, 1, 1), [((0, 0, 0), turn, 0, "add")])])
+            (out,) = edits.copies(rows, [edit])
+            t = math.radians(turn)
+            for d in ([1.0, 0, 0], [0.3, -0.5, 0.81], [-0.6, 0.2, -0.77]):
+                d = np.array(d) / np.linalg.norm(d)
+                turned = np.array([math.cos(t) * d[0] - math.sin(t) * d[1], math.sin(t) * d[0] + math.cos(t) * d[1], d[2]])
+                for channel in range(3):
+                    before = [float(rows[0][f"f_rest_{k + 15 * channel}"]) for k in range(15)]
+                    after = [float(out[f"f_rest_{k + 15 * channel}"]) for k in range(15)]
+                    # Seen from the turned direction, the copy looks as the source did from the first
+                    self.assertAlmostEqual(np.dot(after, self.basis(turned)), np.dot(before, self.basis(d)), places=5)
+
+    def test_replace_removes_what_was_under_a_copy_and_add_keeps_it(self):
+        rows = self.rows([(0, 0, 0), (10, 0, 0), (10.4, 0, 0), (13, 0, 0)])
+        source = ((0, 0, 0), (1, 1, 1))
+        for mode, kept in (("add", [True] * 4), ("replace", [True, False, False, True])):
+            (edit,) = edits.clean([self.clone(*source, [((10, 0, 0), 0, 0, mode)])])
+            self.assertEqual(edits.keep_mask(rows, [edit]).tolist(), kept, mode)
+            self.assertEqual(len(edits.copies(rows, [edit])), 1, mode)  # the copy of row 0 either way
+
+    def test_the_edits_above_choose_what_is_copied_and_those_below_trim_the_copies(self):
+        rows = self.rows([(0, 0, 0), (0.3, 0, 0)])
+        clone = self.clone((0, 0, 0), (1, 1, 1), [((10, 0, 0), 0, 0, "add"), ((20, 0, 0), 0, 0, "add")])
+        remove_row_1 = {"type": "box", "keep": False, "center": [0.3, 0, 0], "size": [0.1, 1, 1], "turn": 0}
+        remove_copy_2 = {"type": "box", "keep": False, "center": [20, 0, 0], "size": [2, 2, 2], "turn": 0}
+        out = edits.copies(rows, edits.clean([remove_row_1, clone]))
+        self.assertEqual(out["x"].tolist(), [10, 20])  # row 1 removed before the copies: not copied
+        out = edits.copies(rows, edits.clean([clone, remove_copy_2]))
+        self.assertEqual(sorted(round(float(x), 4) for x in out["x"]), [10, 10.3])
+        # A later copy in Replace replaces an earlier one where it lands
+        replace = self.clone((0, 0, 0), (1, 1, 1), [((10, 0, 0), 0, 0, "add"), ((10, 0, 0), 0, 0, "replace")])
+        self.assertEqual(len(edits.copies(rows, edits.clean([replace]))), 2)
+        # The floaters: a copy of one is removed with it, where Remove Floaters is listed
+        floaters = np.array([True, False])
+        out = edits.copies(rows, edits.clean([clone, {"type": "floaters", "strength": "light"}]), floaters)
+        self.assertEqual(sorted(round(float(x), 4) for x in out["x"]), [10.3, 20.3])
+        # The task's boundary: what it leaves out is not copied
+        out = edits.copies(rows, edits.clean([clone]), None, lambda r: r["x"] > 0.1)
+        self.assertEqual(sorted(round(float(x), 4) for x in out["x"]), [10.3, 20.3])
+        self.assertIsNone(edits.copies(rows, edits.clean([remove_copy_2])))  # no Clone Patch: nothing added
+
+    def test_a_source_or_copies_past_the_limits_are_refused_with_the_reason(self):
+        rows = self.rows([(0, 0, 0), (0.1, 0, 0), (0.2, 0, 0)])
+        (edit,) = edits.clean([self.clone((0, 0, 0), (1, 1, 1), [((5, 0, 0), 0, 0, "add")] * 3)])
+        with mock.patch.object(edits, "MAX_SOURCE_SPLATS", 2), self.assertRaises(edits.EditsError) as raised:
+            edits.copies(rows, [edit])
+        self.assertIn("at most 2 splats", str(raised.exception))
+        with mock.patch.object(edits, "MAX_COPIED_SPLATS", 8), self.assertRaises(edits.EditsError) as raised:
+            edits.copies(rows, [edit])
+        self.assertIn("at most 8 splats", str(raised.exception))

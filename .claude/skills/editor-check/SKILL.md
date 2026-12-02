@@ -36,6 +36,14 @@ The dev stack (http://localhost:8008) must be up, and the editor rebuilt after a
    held up), and deletes
    the copy in `finally`. Page errors and console errors (but the expected livereload one) are printed.
 
+   `SPLATS=1` opens the editor on its splats instead of the 3D model (the preview is synchronous there:
+   `waitIdle` waits a moment). A scenario that sets `window.__splatmeCamera = {}` and then switches tabs (3D
+   Model, then Splats) gets viewer.js's hook: `goTo`, `frame` and `copies()` (Clone Patch's copy meshes on the
+   splats: their splats, those shown, place). To check the splats' preview against Update the Model, run
+   editShapes.js's `keepMask` and `splatCopies` in Node on the trained model (`edits.model.url`) with the
+   saved edits and the boundary (`boundaryMask` of `edits.boundary`), and compare with the vertex count of
+   `task/<id>/download`.
+
    `VIEWPORT=1280x800` sets the page's size (1500x900 otherwise): the documentation's screenshots are 1280x800.
 
 3. Look at the screenshots it wrote to the out dir, then delete them and the scenario.
