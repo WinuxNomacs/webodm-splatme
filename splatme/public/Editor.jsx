@@ -725,8 +725,16 @@ class EditorPanel extends React.Component {
         if (!this.viewer || !info.can_edit || !edits[index] || edits[index].type !== "clonepatch") return;
         const mode = this.lastCopyMode || "add";
         if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+        // The copies anchor at the median height of what the box holds now (part of the last Undo step)
+        let list = edits;
+        const anchor = this.viewer.sourceHeight(index);
+        if (anchor !== null && anchor !== edits[index].source.anchor){
+            list = edits.slice();
+            list[index] = {...edits[index], source: {...edits[index].source, anchor}};
+            this.change(list, -1, true);
+        }
         this.setState({selected: -1, copying: {index, mode, turn: 0, raise: 0, full: false}});
-        this.viewer.setEdits(edits, -1);
+        this.viewer.setEdits(list, -1);
         this.viewer.startCopying({index, mode});
     }
     setCopying(changes){
@@ -1024,7 +1032,7 @@ class EditorPanel extends React.Component {
         const splats = state ? state.splats : null;
         return (
             <div className="splatme-editor-clone">
-                <p>{_("Put the box's middle on the surface of the good patch, round what to copy. A copy's middle goes where you click.")}</p>
+                <p>{_("Put the box round the good patch and what stands on it. A copy goes where you click, at the height of most of the splats it copies.")}</p>
                 {this.renderBoxFields(edit.source)}
                 <p className="splatme-editor-patch-state">
                     {splats === null ? "" : splats === 0 ? _("The box holds no splats: move it over the good patch.") :

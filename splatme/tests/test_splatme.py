@@ -4110,6 +4110,21 @@ class TestClonePatchOnSplats(BootTestCase):
                     # Seen from the turned direction, the copy looks as the source did from the first
                     self.assertAlmostEqual(np.dot(after, self.basis(turned)), np.dot(before, self.basis(d)), places=5)
 
+    def test_a_copy_is_anchored_at_its_sources_height_and_its_box_goes_with_it(self):
+        rows = self.rows([(0, 0, 0), (1, 0, 0.5)])
+        edit = self.clone((0.5, 0, 4), (2, 2, 10), [((10, 20, 3), 0, 0.25, "replace")])
+        edit["source"]["anchor"] = 0.25  # the source's splats' height, which the page found
+        (clean,) = edits.clean([edit])
+        self.assertEqual(clean["source"]["anchor"], 0.25)
+        out = edits.copies(rows, [clean])
+        # The anchor, not the box's middle (4 m up), goes to the click
+        np.testing.assert_allclose(out["z"], [3.0, 3.5], atol=1e-5)
+        self.assertEqual(edits.copy_box(clean, clean["copies"][0])["center"], [10, 20, 3 + 0.25 + 4 - 0.25])
+        (moved,) = edits.shift([clean], 100, 200)
+        self.assertEqual(moved["source"]["anchor"], 0.25)  # a height: not moved
+        with self.assertRaises(edits.EditsError):
+            edits.clean([{**edit, "source": {**edit["source"], "anchor": "low"}}])
+
     def test_replace_removes_what_was_under_a_copy_and_add_keeps_it(self):
         rows = self.rows([(0, 0, 0), (10, 0, 0), (10.4, 0, 0), (13, 0, 0)])
         source = ((0, 0, 0), (1, 1, 1))

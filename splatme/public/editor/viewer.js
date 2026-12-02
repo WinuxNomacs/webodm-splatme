@@ -9,7 +9,7 @@ import { SparkRenderer, SplatMesh, PackedSplats, utils } from "@sparkjsdev/spark
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { keepMask, boundaryMask, framing, round, strokeRing, brushStroke, colourEdit, colourMatrix, plyPositions, BRUSH_SIZES,
-    splatCopies, copyPlace, copyBox, MAX_SPLAT_COPIES } from "../editShapes.js";
+    splatCopies, copyPlace, copyBox, sourceHeight, MAX_SPLAT_COPIES } from "../editShapes.js";
 import { cloneSource, copyMatrix, MAX_COPIES } from "../meshEdits.js";
 import { SNAP_PIXELS, pixelWidth } from "../measure.js";
 
@@ -2298,6 +2298,11 @@ export function createViewer(container, handlers){
             return shown ? shown.reduce((a, b) => a + b, 0) + copied : 0;
         },
         startCopying, endCopying, setCopyMode,
+        // The median height of what the Clone Patch at index copies now (null for nothing): where its copies anchor
+        sourceHeight(index){
+            const clone = clonesShown.find(c => c.index === index);
+            return clone && mesh ? sourceHeight(xs, ys, zs, clone.source) : null;
+        },
         startMeasure, cancelMeasure, finishMeasure, undoMeasurePoint, setMeasurements,
         viewCentre, startPatch, setPatchShape, setPatchDepth, setPatchMode, placePatch, endPatch, finishPatchPolygon, undoPatchCorner,
         startPolygon, cancelPolygon, finishPolygon, startLasso, cancelLasso, startLine, cancelLine, finishLine, undoLinePoint, startPaint, setPaint, endPaint, startBrush, setBrushSize, setBrushRestore, endBrush, goTo, frameView, topView,

@@ -50,9 +50,10 @@ the task's boundary when the model was trained with **Crop to Boundary**.
     **Restore** starts a new edit in the list.
 
 - **Clone Patch**: copies a good patch of splats over what should be covered or replaced. It adds a box over what
-  is in the middle of the view, with the same handles and fields as a box's: put the box's middle on the surface of
-  the good patch, round what to copy (the panel says how many splats it copies, up to 200,000). **Place Copies**
-  then puts a copy, whose middle is the box's, on the splat under the pointer at each click; the wheel turns it,
+  is in the middle of the view, with the same handles and fields as a box's: put it round the good patch and what stands on it (the panel
+  says how many splats it copies, up to 200,000). **Place Copies** then puts a copy on the splat under the pointer
+  at each click, at the height of most of the splats it copies (their median, found when placing starts), so a
+  patch of ground lands on the surface clicked; the wheel turns it,
   Up and Down raise and lower it, and **Done** (or Escape) ends. **Add** puts a copy over what is there, the
   splats blending where they overlap; **Replace** first removes what is inside its box where it lands, so an
   object copies whole. Each copy is one **Undo**; an edit holds 50 copies, and **Place More Copies**, in the

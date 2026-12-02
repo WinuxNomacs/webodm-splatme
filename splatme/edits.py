@@ -26,11 +26,13 @@ x and y (get_rtc_offset). Heights are not offset.
              which ones they are
     colour   brightness, contrast, saturation, warmth (each -1 to 1, 0 for no change), at most one, no keep: changes
              the colours of the whole model (colour_change()), the light that changes with the view too
-    clonepatch  source (a box: center, size, turn), copies [{position [x, y, z], turn, raise, mode}, ...], no keep:
-             the trained splats inside the source that the edits above keep, copied (copies()); each copy's middle
-             is the source's middle moved to position and up by raise, turned about the vertical by turn (degrees,
-             counter-clockwise), each splat's rotation and the light that changes with the view turned with it. A
-             copy in mode "replace" first removes what is inside its box (the source's box where the copy is), of
+    clonepatch  source (a box: center, size, turn, and anchor: a height, the median of its splats' when its
+             copies were placed; the centre's when left out), copies [{position [x, y, z], turn, raise, mode}, ...],
+             no keep: the trained splats inside the source that the edits above keep, copied (copies()); each
+             copy's anchor (the source's centre across, at its anchor height) is moved to position and up by
+             raise, turned about the vertical by turn (degrees, counter-clockwise), each splat's rotation and the
+             light that changes with the view turned with it. A copy in mode "replace" first removes what is
+             inside its box (the source's box where the copy is, moved with it), of
              the trained splats and of the copies before it; "add" removes nothing. The edits below act on the
              copies too. Only trained splats are copied, never another Clone Patch's copies.
 
@@ -185,15 +187,20 @@ def clean_clone(edit, i):
             "position": numbers(copy.get("position"), 3, f"Edit {i}'s copy position"),
             "turn": number(copy.get("turn", 0), f"Edit {i}'s copy turn") % 360, "raise": lift, "mode": copy["mode"],
         })  # fmt: skip
-    return {
-        "type": "clonepatch",
-        "source": {
-            "center": numbers(source.get("center"), 3, f"Edit {i}'s source centre"),
-            "size": numbers(source.get("size"), 3, f"Edit {i}'s source size", positive=True),
-            "turn": number(source.get("turn", 0), f"Edit {i}'s source turn") % 360,
-        },
-        "copies": clean_copies,
+    clean_source = {
+        "center": numbers(source.get("center"), 3, f"Edit {i}'s source centre"),
+        "size": numbers(source.get("size"), 3, f"Edit {i}'s source size", positive=True),
+        "turn": number(source.get("turn", 0), f"Edit {i}'s source turn") % 360,
     }
+    if source.get("anchor") is not None:
+        clean_source["anchor"] = number(source["anchor"], f"Edit {i}'s source anchor")
+    return {"type": "clonepatch", "source": clean_source, "copies": clean_copies}
+
+
+def anchor_height(edit):
+    """The height a Clone Patch's copies are placed by: its source's anchor, or its centre's."""
+    source = edit["source"]
+    return source.get("anchor", source["center"][2])
 
 
 def clean_view(edit, clean_edit, i):
@@ -415,7 +422,8 @@ def copy_box(edit, copy):
     """A Clone Patch copy's box: its source's, its middle where the copy is and turned with it."""
     x, y, z = copy["position"]
     source = edit["source"]
-    return {"type": "box", "keep": False, "center": [x, y, z + copy["raise"]], "size": source["size"],
+    up = source["center"][2] - anchor_height(edit)  # the box's middle above the anchor
+    return {"type": "box", "keep": False, "center": [x, y, z + copy["raise"] + up], "size": source["size"],
             "turn": (source["turn"] + copy["turn"]) % 360}  # fmt: skip
 
 
@@ -460,12 +468,12 @@ def turned_copy(rows, edit, copy):
     names = out.dtype.names
     t = math.radians(copy["turn"])
     c, s = math.cos(t), math.sin(t)
-    sx, sy, sz = edit["source"]["center"]
+    sx, sy, _ = edit["source"]["center"]
     px, py, pz = copy["position"]
     dx, dy = rows["x"].astype(np.float64) - sx, rows["y"].astype(np.float64) - sy
     out["x"] = px + c * dx - s * dy
     out["y"] = py + s * dx + c * dy
-    out["z"] = pz + copy["raise"] + rows["z"].astype(np.float64) - sz
+    out["z"] = pz + copy["raise"] + rows["z"].astype(np.float64) - anchor_height(edit)
     rot = [f"rot_{i}" for i in range(4)]
     if all(name in names for name in rot):
         # The turn about z as a quaternion (cos, 0, 0, sin) of the half angle, times each splat's (w, x, y, z)
