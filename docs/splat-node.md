@@ -3,7 +3,7 @@
 **With the script**, [node/splatnode.sh](https://github.com/WinuxNomacs/webodm-splatme/blob/main/node/splatnode.sh)
 ([Install](install.md)): it writes a compose file and its `.env` (with the token, readable by its owner only) to
 `~/splatnode` (`SPLATNODE_DIR`; `~/splatnode-<name>` with `--name`). The node's settings are read from that `.env`
-only, not from variables of the same names in the shell. `status` says whether the node answers; `connect` adds
+only, not from variables of the same names in the shell. `status` says whether the node answers, and what to do when its image does not run on its GPU; `connect` adds
 the node to SplatMe again (after installing SplatMe, or reinstalling WebODM, whose network the node then joins);
 `connect --webodm <container>` connects a node installed `--standalone` to a WebODM on the same machine, after
 asking, as the node then listens on that machine only (`--force` does not ask).
@@ -48,11 +48,12 @@ older one, before downloading anything. SplatMe and `status` show its trainer as
 - OpenSplat only: LichtFeld Studio needs a GTX 16, RTX 20 or newer GPU.
 - These GPUs are slower, and a GTX 1060 has 6 GB or less: lower the Image Size or Max Gaussians when a training
   runs out of memory.
-- Needs an NVIDIA driver that runs CUDA 12.6 (560 or later).
+- Needs an NVIDIA driver that runs CUDA 12.6 (560 or later; the other nodes need CUDA 12.8, 570 or later). The
+  install and `upgrade` check it before downloading the image.
 - A training that fails with "This node's image does not run on this GPU" names the node to install instead.
 - A node installed on one of these GPUs before the legacy node existed has the standard image, which can't train
   there: `splatnode.sh upgrade` moves it to the legacy image, keeping its jobs, token and port (and moves a legacy
-  node to the standard image after a change to a newer GPU).
+  node to the standard image after a change to a newer GPU). `status` says when a node needs it.
 
 ## Jobs
 
