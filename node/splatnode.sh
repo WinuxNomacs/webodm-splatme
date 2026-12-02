@@ -17,7 +17,8 @@
 #   address and token are printed to enter on SplatMe's page in WebODM's Administration.
 #   A failed install is undone, so it can be run again.
 # upgrade: pulls the newest image, writes the compose file again and restarts the node, then deletes the previous
-#   image; its jobs, token and port stay. While the node trains it asks first (the restart fails that training);
+#   image; its jobs, token and port stay. An OpenSplat node whose GPU needs the other OpenSplat image (a GTX 10 on
+#   the standard one, installed before the legacy node) moves to it. While the node trains it asks first (the restart fails that training);
 #   with no terminal to ask on it stops, unless --force.
 # connect: gives SplatMe the node's address and token again (after installing SplatMe, or reinstalling WebODM);
 #   when WebODM's webapp is on another network than the node (--webodm, or a reinstalled WebODM), the node moves
@@ -74,6 +75,7 @@ SELF="$0"
 run_again() { printf '%s %s%s' "$SELF" "$1" "$WITH_NAME"; }
 INNER_PORT=3100
 INSTALLING=0  # 1 while an install can still be undone
+ASKED=""  # the trainer install --trainer asked for
 KEPT_JOBS=0  # 1 when the jobs' volume was there before the install (an uninstall kept it)
 
 say() { printf '%s\n' "$*"; }
@@ -122,16 +124,31 @@ compute_cap() {
         | grep -E '^[0-9]+\.[0-9]+$' || true
 }
 
+# Whether compute capability $1 is below $2
+cap_below() { awk -v c="$1" -v m="$2" 'BEGIN { exit !(c < m) }'; }
+
+# The trainer an image carries, from its own settings (SPLATNODE_TRAINER_KIND, and SPLATNODE_VARIANT=legacy): opensplat,
+# opensplat-legacy or lichtfeld; nothing for an image that does not say
+image_trainer() {
+    local env kind
+    env="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null || true)"
+    kind="$(printf '%s\n' "$env" | sed -n 's/^SPLATNODE_TRAINER_KIND=//p' | head -n 1)"
+    case "$kind:$(printf '%s\n' "$env" | sed -n 's/^SPLATNODE_VARIANT=//p' | head -n 1)" in
+        opensplat:legacy) echo opensplat-legacy ;;
+        opensplat:*|lichtfeld:*) echo "$kind" ;;
+    esac
+}
+
 # The trainer for a GPU of compute capability $1: the one asked for (TRAINER), or OpenSplat's legacy image below 7.5
 # and its own otherwise; fails when the image asked for cannot run on that GPU. Nothing to check without a reading.
 fit_trainer() {
     local cap="$1" asked="$2" older
     [ -n "$cap" ] || return 0
-    older="$(awk -v c="$cap" 'BEGIN { print (c < 7.5) ? 1 : 0 }')"
+    if cap_below "$cap" 7.5; then older=1; else older=0; fi
     if [ -z "$asked" ]; then
         if [ "$older" = 1 ]; then TRAINER=opensplat-legacy; else TRAINER=opensplat; fi
     fi
-    if [ "$(awk -v c="$cap" 'BEGIN { print (c < 6.0) ? 1 : 0 }')" = 1 ]; then
+    if cap_below "$cap" 6.0; then
         fail "This GPU (compute capability $cap) is older than the GTX 10 series: no splat node runs on it."
     fi
     case "$TRAINER:$older" in
@@ -144,16 +161,31 @@ fit_trainer() {
 
 check_gpu() {
     say "Checking that containers can use the GPU"
-    local gpus cap
+    local gpus cap need
     if ! gpus="$(docker run --rm --gpus all --entrypoint nvidia-smi "$IMAGE" -L 2>&1)"; then
         say "$gpus" >&2
         drop_pulled
+        # The NVIDIA Container Toolkit refuses an image whose CUDA the driver is too old for (Docker Desktop does not)
+        need="$(printf '%s\n' "$gpus" | sed -n 's/.*unsatisfied condition: cuda>=\([0-9.]*\).*/\1/p' | head -n 1)"
+        [ -z "$need" ] || fail "This machine's NVIDIA driver is too old for the node's image, which needs CUDA $need: update the driver (560 or later for the legacy node, 570 or later for the others; nvidia-smi shows the CUDA version a driver supports)."
         fail "A container cannot use the GPU. The node needs an NVIDIA GPU, its driver, and the NVIDIA Container Toolkit: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html"
     fi
     say "$gpus"
     # This machine had no nvidia-smi to read the GPU before the download: the container's says whether the image fits
     if [ -z "$HOST_CAP" ]; then
         cap="$(compute_cap docker run --rm --gpus all --entrypoint nvidia-smi "$IMAGE")"
+        # No trainer asked for, and the standard image downloaded for a GPU that needs the legacy one: that one instead
+        if [ -z "$ASKED" ] && [ -z "${SPLATNODE_IMAGE:-}" ] && [ "$TRAINER" = opensplat ] && [ -n "$cap" ] \
+            && cap_below "$cap" 7.5 && ! cap_below "$cap" 6.0; then
+            drop_pulled
+            PULLED=0
+            TRAINER=opensplat-legacy
+            IMAGE="$(image_of "$TRAINER")"
+            say "This GPU (compute capability $cap) is older than the GTX 16 and RTX 20 series: installing the legacy node instead."
+            pull_image
+            check_gpu
+            return
+        fi
         (fit_trainer "$cap" "$TRAINER") || { drop_pulled; exit 1; }
     fi
 }
@@ -475,6 +507,7 @@ cmd_install() {
     [ -z "$asked" ] || image_of "$asked" >/dev/null || fail "--trainer is opensplat, opensplat-legacy or lichtfeld, not $asked."
     # The GPU read on this machine before anything is downloaded, to pick the image that runs on it
     TRAINER="$asked"
+    ASKED="$asked"
     HOST_CAP=""
     if command -v nvidia-smi >/dev/null; then HOST_CAP="$(compute_cap nvidia-smi)"; fi
     fit_trainer "$HOST_CAP" "$asked"
@@ -491,6 +524,14 @@ cmd_install() {
     fi
     check_docker
     pull_image
+    # An image named by SPLATNODE_IMAGE runs the trainer it carries, whatever its name
+    local carried=""
+    [ -z "${SPLATNODE_IMAGE:-}" ] || carried="$(image_trainer "$IMAGE")"
+    if [ -n "$carried" ] && [ "$carried" != "$TRAINER" ]; then
+        [ -z "$asked" ] || fail "$IMAGE is the $carried node's image, not --trainer $asked's."
+        TRAINER="$carried"
+        fit_trainer "$HOST_CAP" "$TRAINER"
+    fi
     check_gpu
 
     local webapp="" network=""
@@ -518,6 +559,38 @@ cmd_install() {
     say "Upgrade: $(run_again upgrade)    Uninstall: $(run_again uninstall)"
 }
 
+# upgrade: the published OpenSplat image that runs on this GPU, when the node's does not (a GTX 10 given the standard
+# image by an install from before the legacy node, or a GPU changed since): IMAGE and TRAINER become the other one's
+fit_upgrade() {
+    local cap="" want=""
+    if command -v nvidia-smi >/dev/null; then cap="$(compute_cap nvidia-smi)"; fi
+    if [ -z "$cap" ] && [ -n "$(image_id "$IMAGE")" ]; then
+        cap="$(compute_cap docker run --rm --gpus all --entrypoint nvidia-smi "$IMAGE")"
+    fi
+    if [ -z "$cap" ] || cap_below "$cap" 6.0; then return 0; fi
+    case "$TRAINER" in
+        opensplat) if cap_below "$cap" 7.5; then want=opensplat-legacy; fi ;;
+        opensplat-legacy) if ! cap_below "$cap" 7.5; then want=opensplat; fi ;;
+        lichtfeld)
+            if cap_below "$cap" 7.5; then
+                say "LichtFeld Studio does not run on this GPU (compute capability $cap): uninstall this node, then install again (the legacy node is picked)." >&2
+            fi ;;
+    esac
+    [ -n "$want" ] || return 0
+    # An image pinned to a version, or named by hand, is left as it is
+    if [ "$IMAGE" != "$(image_of "$TRAINER")" ]; then
+        say "This node's image $IMAGE does not run on this GPU (compute capability $cap): uninstall it, then install again." >&2
+        return 0
+    fi
+    if [ "$want" = opensplat-legacy ]; then
+        say "This GPU (compute capability $cap) needs the legacy node: the node moves to it (its jobs, token and port are kept)."
+    else
+        say "This GPU (compute capability $cap) is too new for the legacy node: the node moves to the standard one (its jobs, token and port are kept)."
+    fi
+    TRAINER="$want"
+    IMAGE="$(image_of "$want")"
+}
+
 cmd_upgrade() {
     local force=0
     while [ $# -gt 0 ]; do
@@ -538,7 +611,13 @@ cmd_upgrade() {
     IMAGE="$(env_value SPLATNODE_IMAGE)"
     TRAINER="$(installed_trainer)"
     old="$(image_id "$IMAGE")"
-    if local_image; then say "Using the local image $IMAGE"; else compose pull || fail "Could not download $IMAGE."; fi
+    if local_image; then
+        say "Using the local image $IMAGE"
+    else
+        fit_upgrade
+        if [ "$IMAGE" = "$(env_value SPLATNODE_IMAGE)" ]; then compose pull || fail "Could not download $IMAGE."
+        else docker pull "$IMAGE" || fail "Could not download $IMAGE."; fi
+    fi
     # This script's compose file, with the node's settings as they are
     write_files "$(env_value SPLATNODE_WEBODM_NETWORK)" "$(env_value SPLATNODE_PORT)" "$(env_value SPLATNODE_TOKEN)"
     compose up -d || fail "The node did not start. If WebODM was reinstalled, run: $(run_again connect)"

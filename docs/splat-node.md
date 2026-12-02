@@ -16,7 +16,8 @@ needs about 27 GB of disk).
 ## Trainers
 
 A node runs one trainer, chosen at install: `splatnode.sh install --trainer opensplat` (the default) or
-`--trainer lichtfeld` (`--trainer opensplat-legacy` is OpenSplat for [older GPUs](#older-gpus-gtx-10-series)). `status` names it, and `upgrade` keeps it; to change it, uninstall the node, then install
+`--trainer lichtfeld` (`--trainer opensplat-legacy` is OpenSplat for [older GPUs](#older-gpus-gtx-10-series)). `status` names it, and `upgrade` keeps it (but moves an OpenSplat node to the other OpenSplat image when its GPU
+needs it: [Older GPUs](#older-gpus-gtx-10-series)); to change it, uninstall the node, then install
 it again with the other, or install the other beside it.
 
 **Both trainers on one machine**: `--name <name>` installs a node of its own beside the first, for example
@@ -49,6 +50,9 @@ older one, before downloading anything. SplatMe and `status` show its trainer as
   runs out of memory.
 - Needs an NVIDIA driver that runs CUDA 12.6 (560 or later).
 - A training that fails with "This node's image does not run on this GPU" names the node to install instead.
+- A node installed on one of these GPUs before the legacy node existed has the standard image, which can't train
+  there: `splatnode.sh upgrade` moves it to the legacy image, keeping its jobs, token and port (and moves a legacy
+  node to the standard image after a change to a newer GPU).
 
 ## Jobs
 
