@@ -51,6 +51,19 @@ def checked_info(info):
         if not (isinstance(properties, list) and all(isinstance(p, str) for p in properties)
                 and (degrees is None or isinstance(degrees, list) and all(isinstance(d, int) for d in degrees))):
             del out["continue_from"]
+    # Each GPU in the form the pages show it: its UUID and name as text, its index and memory as whole numbers
+    gpus = out.get("gpus")
+    out["gpus"] = [
+        {"index": g["index"], "uuid": g["uuid"][:80], "name": g["name"][:120], "memory_total": g.get("memory_total"),
+         "memory_used": g.get("memory_used"), "compute_cap": g.get("compute_cap") if isinstance(g.get("compute_cap"), str) else None,
+         "compatible": g.get("compatible") is not False}
+        for g in (gpus if isinstance(gpus, list) else [])[:16]
+        if isinstance(g, dict) and isinstance(g.get("uuid"), str) and isinstance(g.get("name"), str)
+        and isinstance(g.get("index"), int) and not isinstance(g.get("index"), bool)
+        and all(isinstance(g.get(k), int) and not isinstance(g.get(k), bool) for k in ("memory_total", "memory_used"))
+    ]
+    if not isinstance(out.get("supports"), dict):
+        out["supports"] = {}
     return out
 
 

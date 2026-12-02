@@ -2,7 +2,9 @@
 The splat nodes and their state, for everyone (api.py: nodes); with editable (the admin page), for superusers, each
 node's name, address and token as a form (Edit, Test Connection, Make Default, Remove), Add a Splat Node, and the
 steps to install a node: in the list's place while no node is set, else behind a link under it. The first node is
-the default (what trains when none is chosen). A token is never shown.
+the default (what trains when none is chosen). A token is never shown. A node with several GPUs lists them, and is a
+warning until one is assigned to it (Edit's GPU field, shown only then); without one it trains on the first its image
+runs on.
 {% endcomment %}
 <div id="splatme-state"><i class="fa fa-circle-notch fa-spin fa-fw"></i> Asking the splat nodes</div>
 <div id="splatme-nodes"></div>
@@ -87,6 +89,13 @@ the default (what trains when none is chosen). A token is never shown.
             <span class="help-block" id="splatme-token-help">The node's SPLATNODE_TOKEN. It is never shown again.</span>
         </div>
     </div>
+    <div class="form-group" id="splatme-gpu-group" style="display: none;">
+        <label class="col-sm-3 control-label" for="splatme-gpu">GPU</label>
+        <div class="col-sm-9">
+            <select class="form-control" id="splatme-gpu"></select>
+            <span class="help-block">The GPU this node's trainings use, of those its image runs on. Automatic takes the first of them. A GPU that is removed or replaced sets it back to Automatic.</span>
+        </div>
+    </div>
     <div class="form-group">
         <div class="col-sm-9 col-sm-offset-3">
             <button type="submit" class="btn btn-primary" id="splatme-save"><i class="fa fa-save fa-fw"></i> Save</button>
@@ -115,6 +124,8 @@ the default (what trains when none is chosen). A token is never shown.
     var url = document.getElementById("splatme-url");
     var token = document.getElementById("splatme-token");
     var tried = document.getElementById("splatme-tried");
+    var gpuGroup = document.getElementById("splatme-gpu-group");
+    var gpuField = document.getElementById("splatme-gpu");
     var formError = document.getElementById("splatme-form-error");
     var nodes = [], admin = false;
     var editing = null;  // the node whose form is open (its id), "" for a new one, null for none
@@ -137,6 +148,9 @@ the default (what trains when none is chosen). A token is never shown.
         b.appendChild(document.createTextNode(" " + text));
         return b;
     }
+    function gpuText(g){
+        return g.name + ", " + (g.memory_total / 1024).toFixed(1) + " GB (" + (g.memory_used / 1024).toFixed(1) + " GB in use)";
+    }
     function trainerName(kind){ return kind === "lichtfeld" ? "LichtFeld Studio" : "OpenSplat"; }
 
     // A node's state: what it answered, or what is wrong with it, and its address (administrators only)
@@ -147,12 +161,28 @@ the default (what trains when none is chosen). A token is never shown.
             box.appendChild(line("fa fa-exclamation-triangle", data.error));
             if (data.url !== undefined) box.appendChild(line("fa fa-link", "Node Address: " + (data.url || "not set")));
         }else{
-            var node = data.node, gpu = node.gpu || {};
-            box.className = "alert alert-success splatme-node-state";
+            var node = data.node, gpu = node.gpu || {}, gpus = node.gpus || [];
+            box.className = "alert alert-" + (data.gpus_unassigned ? "warning" : "success") + " splatme-node-state";
+            if (data.gpus_unassigned){
+                // Several GPUs and none assigned: it trains on the first its image runs on until one is
+                var warning = line("fa fa-exclamation-triangle", "");
+                var bold = document.createElement("b");
+                bold.textContent = "This splat node has unassigned GPUs. " + (EDITABLE && admin ?
+                    "Assign one by editing the splat node's options (Edit) and selecting the desired compatible GPU." :
+                    "An administrator can assign one by editing the splat node's options, under Administration > SplatMe.");
+                warning.appendChild(bold);
+                box.appendChild(warning);
+            }
             box.appendChild(line("fa fa-check", triedNow ? "The splat node answers and can train." : "The splat node is ready."));
             if (data.url !== undefined) box.appendChild(line("fa fa-link", "Node Address: " + data.url));
-            if (gpu.name) box.appendChild(line("fa fa-microchip", gpu.name + ", " + (gpu.memory_total / 1024).toFixed(1) + " GB (" +
-                (gpu.memory_used / 1024).toFixed(1) + " GB in use)"));
+            if (gpus.length > 1){
+                gpus.forEach(function(g){
+                    box.appendChild(line("fa fa-microchip", "GPU " + g.index + ": " + gpuText(g) +
+                        (g.uuid === data.gpu ? ", assigned to this node" : "") +
+                        (g.compatible === false ? ", not one this node's image runs on" : "")));
+                });
+                if (!data.gpu && !triedNow) box.appendChild(line("fa fa-random", "GPU: automatic, the first one its image runs on"));
+            }else if (gpu.name) box.appendChild(line("fa fa-microchip", gpuText(gpu)));
             box.appendChild(line("fa fa-cogs", node.trainer + ", node " + node.version));
             box.appendChild(line("fa fa-tasks", node.busy ? "Training now, " + node.queued + " waiting" : "Idle"));
             if (node.update) box.appendChild(line("fa fa-exclamation-circle", node.update));
@@ -238,6 +268,15 @@ the default (what trains when none is chosen). A token is never shown.
         token.placeholder = n.token_set ? "Unchanged" : "";
         tried.innerHTML = "";
         formError.textContent = "";
+        // The GPU field: only for a node that lists several GPUs, offering those its image runs on
+        var gpus = (n.node && n.node.gpus) || [];
+        gpuField.innerHTML = "";
+        gpuField.appendChild(new Option("Automatic", ""));
+        gpus.forEach(function(g){
+            if (g.compatible !== false) gpuField.appendChild(new Option("GPU " + g.index + ": " + g.name + ", " + (g.memory_total / 1024).toFixed(1) + " GB", g.uuid));
+        });
+        gpuField.value = n.gpu || "";
+        gpuGroup.style.display = id && gpus.length > 1 ? "" : "none";
         render();
         nameField.focus();
     }
@@ -348,7 +387,11 @@ the default (what trains when none is chosen). A token is never shown.
         });
         addButton.addEventListener("click", function(){ openForm(""); });
         document.getElementById("splatme-cancel").addEventListener("click", closeForm);
-        var values = function(save){ return {name: nameField.value, url: url.value, token: token.value, save: save}; };
+        var values = function(save){
+            var out = {name: nameField.value, url: url.value, token: token.value, save: save};
+            if (gpuGroup.style.display !== "none") out.gpu = gpuField.value;
+            return out;
+        };
         var target = function(){ return editing ? API + "/" + editing : API; };
         form.addEventListener("submit", function(e){
             e.preventDefault();

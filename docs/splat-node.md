@@ -56,6 +56,22 @@ older one, before downloading anything. SplatMe and `status` show its trainer as
   there: `splatnode.sh upgrade` moves it to the legacy image, keeping its jobs, token and port (and moves a legacy
   node to the standard image after a change to a newer GPU). `status` says when a node needs it.
 
+### Several GPUs
+
+A node can use every GPU on its machine, and trains each job on one of them. Left on **Automatic**, it uses the
+first GPU its image runs on. With two or more GPUs, SplatMe's admin page shows the node's box in the warning colour
+until a GPU is assigned: **Edit** the node and choose one under **GPU**, which offers only the GPUs the node's image
+runs on. If the assigned GPU is removed or replaced, the node goes back to Automatic (SplatMe logs it), and the box
+shows the warning again. The job's log names the GPU it trains on.
+
+- **Two trainings at once**: the node trains one job at a time. To train on two GPUs at once, install a second
+  node (`splatnode.sh install --name <name>`), add it in SplatMe and assign each node its own GPU.
+- **Mixed GPUs** (a GTX 10 with a newer card): the install picks the node for the newest GPU, then names the
+  GPUs it can't train on and gives the command that installs the [legacy node](#older-gpus-gtx-10-series) beside
+  it.
+- A node installed with node 0.3.0 or earlier was given only the first GPU: `splatnode.sh upgrade` gives it every
+  GPU. Assigning a GPU needs node 0.3.1 or later.
+
 ## Jobs
 
 The node trains one job at a time and queues the others, and deletes a finished job after 48 hours
@@ -72,8 +88,8 @@ Its API ([node/splatnode.py](https://github.com/WinuxNomacs/webodm-splatme/blob/
 | Request | Does |
 |---|---|
 | `GET /health` | Whether the node works (no token needed): 503 when its worker has stopped |
-| `GET /info` | The node, its trainer (`trainer`, its version; `trainer_kind`, `opensplat` or `lichtfeld`; `supports`, whether it takes `masks` and can `continue` a model; `continue_from`, the `properties` a model needs for it to continue it and the SH degrees it takes, `sh_degrees`: node 0.3.0; `variant`, `legacy` for the [legacy node](#older-gpus-gtx-10-series): node 0.3.1), its GPU (with its `compute_cap`: node 0.3.1), its queue and the options a job accepts, each with its default and its `min` and `max`, its `choices`, or `"type": "bool"` |
-| `POST /jobs?steps=7000` | Starts a job; the body is a WebODM splats training zip. Options, those of the node's trainer only (another is refused): OpenSplat's `steps`, `max_gaussians`, `sh_degree`, `downscale`, `densify_until` (node 0.2.3: OpenSplat's `--densify-until`, at most `steps` - 3,000); LichtFeld Studio's `steps`, `max_gaussians`, `sh_degree`, `strategy` (`mrnf`, `mcmc` or `igs+`), `exposure_correction` (`true` or `false`). Masks in the zip (`masks/<image's name>.png`, black is ignored) are applied. A zip that also holds `resume.ply` (a splat model, written by either trainer) continues that model: `steps` is then the total, and `resume_steps` gives the model's steps (needed unless OpenSplat wrote it, whose model says them). OpenSplat continues another trainer's model rewritten in its own form (the same values); LichtFeld Studio reads either as it is, and trains the steps between. Either trains at the model's SH degree. A model the trainer can't continue (no splat properties, an SH degree it doesn't take, cut short) is refused with the reason. `ref=<name>` (up to 64 letters, digits, `-` or `_`) is kept with the job |
+| `GET /info` | The node, its trainer (`trainer`, its version; `trainer_kind`, `opensplat` or `lichtfeld`; `supports`, whether it takes `masks` and can `continue` a model; `continue_from`, the `properties` a model needs for it to continue it and the SH degrees it takes, `sh_degrees`: node 0.3.0; `variant`, `legacy` for the [legacy node](#older-gpus-gtx-10-series): node 0.3.1), its GPU (with its `compute_cap`: node 0.3.1), `gpus`: every GPU it can use (`index`, `uuid`, `name`, memory, `compute_cap`, and `compatible`: whether its image runs on it) and `gpu`, the one the running job uses or else the one it would pick (`supports.gpu`: node 0.3.1), its queue and the options a job accepts, each with its default and its `min` and `max`, its `choices`, or `"type": "bool"` |
+| `POST /jobs?steps=7000` | Starts a job; the body is a WebODM splats training zip. Options, those of the node's trainer only (another is refused): OpenSplat's `steps`, `max_gaussians`, `sh_degree`, `downscale`, `densify_until` (node 0.2.3: OpenSplat's `--densify-until`, at most `steps` - 3,000); LichtFeld Studio's `steps`, `max_gaussians`, `sh_degree`, `strategy` (`mrnf`, `mcmc` or `igs+`), `exposure_correction` (`true` or `false`). Masks in the zip (`masks/<image's name>.png`, black is ignored) are applied. A zip that also holds `resume.ply` (a splat model, written by either trainer) continues that model: `steps` is then the total, and `resume_steps` gives the model's steps (needed unless OpenSplat wrote it, whose model says them). OpenSplat continues another trainer's model rewritten in its own form (the same values); LichtFeld Studio reads either as it is, and trains the steps between. Either trains at the model's SH degree. A model the trainer can't continue (no splat properties, an SH degree it doesn't take, cut short) is refused with the reason. `ref=<name>` (up to 64 letters, digits, `-` or `_`) is kept with the job. `gpu=<UUID>` (node 0.3.1) trains it on that GPU, when it is there and the image runs on it; otherwise, or without it, on the first GPU the image runs on |
 | `GET /jobs`, `GET /jobs/<id>` | State (`queued`, `running`, `completed`, `failed`, `canceled`), progress, error, and once completed `trained_steps`, the steps its model was trained to (node 0.3.0); `GET /jobs?ref=<name>` lists the jobs with that ref |
 | `GET /jobs/<id>/log?offset=<bytes>` | The trainer's output from that byte on |
 | `GET /jobs/<id>/result` | The trained model (`.ply`, which WebODM converts for its viewer) |

@@ -5,9 +5,9 @@ WebODM routes a plugin's API through a plain Django view.
 
 | Request | Does |
 |---|---|
-| `GET nodes` | Every splat node set up, the default first: its `id`, `name`, state (`node`, as `GET node` gives it) and `trainer_kind`, or `error`; for administrators also its `url`, `token_set` and `named` (false: named after its trainer, as `GET nodes` renames it once the node answers). Tokens are never sent back |
+| `GET nodes` | Every splat node set up, the default first: its `id`, `name`, state (`node`, as `GET node` gives it) and `trainer_kind`, or `error`; `gpu` (the UUID of the GPU assigned to it, or null: automatic) and `gpus_unassigned` (true when its node has two or more GPUs and none is assigned); for administrators also its `url`, `token_set` and `named` (false: named after its trainer, as `GET nodes` renames it once the node answers). Tokens are never sent back |
 | `POST nodes` (`name`, `url`, `token`, `save`) | Superusers: adds a node (its id in `saved`, with the list; with no `name`, named after its trainer); with `save` false only tries the address and token (`tried`: the state, or what is wrong) |
-| `POST nodes/<id>` (`name`, `url`, `token`, `save`, `default`) | Superusers: changes a node (an empty token keeps the one set, an empty name names it after its trainer), tries it with `save` false, or with `default` true makes it the default (the first) |
+| `POST nodes/<id>` (`name`, `url`, `token`, `save`, `default`, `gpu`) | Superusers: changes a node (an empty token keeps the one set, an empty name names it after its trainer; `gpu`, the UUID of one of the node's GPUs its image runs on, or empty for automatic), tries it with `save` false, or with `default` true makes it the default (the first) |
 | `DELETE nodes/<id>` | Superusers: removes a node from SplatMe (the node itself keeps running); refused while a training is under way on it |
 | `GET node` | The default node's state or that it is not available (with `update`: what an older node lacks, or null); for superusers also its `url`, what is wrong and `token_set`. The token is never sent back |
 | `POST node` (`url`, `token`, `save`) | Superusers: sets the default node's address and token; with `save` false only tries them |

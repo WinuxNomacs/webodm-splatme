@@ -36,6 +36,8 @@ if os.path.exists(os.path.join(os.path.dirname(dataset), "dataset.zip")):
     sys.exit(1)
 os.mkdir(os.path.join(os.path.dirname(dataset), "opensplat-cache"))  # what the trainer leaves beside its input
 print("Using CUDA", flush=True)
+if os.environ.get("CUDA_VISIBLE_DEVICES"):
+    print("CUDA_VISIBLE_DEVICES=" + os.environ["CUDA_VISIBLE_DEVICES"], flush=True)  # the GPU the node gave it
 if mode == "fail":
     print("No cameras see any sparse points", flush=True)
     sys.exit(1)

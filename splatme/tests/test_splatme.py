@@ -225,6 +225,15 @@ def obj_faces(path):
         return sum(1 for line in f if line.startswith("f "))
 
 
+# A node's GPUs as its /info lists them, for the tests of several GPUs
+GPU_GTX = {"index": 0, "uuid": "GPU-aaaaaaaa-0000-0000-0000-000000000000", "name": "NVIDIA GeForce GTX 1080",
+           "memory_total": 8192, "memory_used": 300, "compute_cap": "6.1", "compatible": False}
+GPU_RTX = {"index": 1, "uuid": "GPU-bbbbbbbb-0000-0000-0000-000000000000", "name": "NVIDIA GeForce RTX 3060",
+           "memory_total": 12288, "memory_used": 200, "compute_cap": "8.6", "compatible": True}
+GPU_A4000 = {"index": 2, "uuid": "GPU-cccccccc-0000-0000-0000-000000000000", "name": "NVIDIA RTX A4000",
+             "memory_total": 16384, "memory_used": 100, "compute_cap": "8.6", "compatible": True}
+
+
 class TestSplatMe(BootTestCase):
     def setUp(self):
         self.node = FakeNode()
@@ -1518,12 +1527,85 @@ class TestSplatMe(BootTestCase):
         self.second_node()
         data = self.client.get(f"{API}/nodes").data
         self.assertFalse(data["admin"])
-        self.assertEqual([sorted(n) for n in data["nodes"]], [["error", "id", "name", "node", "trainer_kind"]] * 2)
+        self.assertEqual([sorted(n) for n in data["nodes"]], [["error", "gpu", "gpus_unassigned", "id", "name", "node", "trainer_kind"]] * 2)
         admin = APIClient()
         admin.login(username="testsuperuser", password="test1234")
         data = admin.get(f"{API}/nodes").data
         self.assertEqual([n["url"] for n in data["nodes"]], [self.node.url, training.nodes()[1]["url"]])
         self.assertTrue(all(n["token_set"] and "token" not in n for n in data["nodes"]))
+
+    def admin(self):
+        admin = APIClient()
+        admin.login(username="testsuperuser", password="test1234")
+        return admin
+
+    def give_gpu(self, admin, gpu):
+        return admin.post(f"{API}/nodes/default", {"name": "", "url": self.node.url, "token": "", "gpu": gpu}, format="json")
+
+    def test_a_node_with_several_gpus_is_unassigned_until_one_is_given_and_its_trainings_use_it(self):
+        self.node.gpus = [GPU_GTX, GPU_RTX, GPU_A4000]
+        listed = self.client.get(f"{API}/nodes").data["nodes"][0]
+        self.assertEqual((listed["gpu"], listed["gpus_unassigned"]), (None, True))
+        self.assertEqual([g["uuid"] for g in listed["node"]["gpus"]], [GPU_GTX["uuid"], GPU_RTX["uuid"], GPU_A4000["uuid"]])
+        admin = self.admin()
+        for refused in (GPU_GTX["uuid"], "GPU-dddddddd-0000-0000-0000-000000000000"):  # its image can't; not there
+            res = self.give_gpu(admin, refused)
+            self.assertEqual(res.status_code, 400, refused)
+            self.assertIn("not one this splat node can train on", res.data["error"])
+        self.assertNotIn("gpu", training.find_node())
+        res = self.give_gpu(admin, GPU_A4000["uuid"])
+        listed = res.data["nodes"][0]
+        self.assertEqual((listed["gpu"], listed["gpus_unassigned"]), (GPU_A4000["uuid"], False))
+        task = make_task(self.user)
+        self.assertEqual(self.train(task, steps=10).status_code, 200)
+        self.assertEqual(self.node.jobs["job1"]["gpu"], GPU_A4000["uuid"])
+        self.assertNotIn("gpu", self.node.jobs["job1"]["options"])
+        # Automatic again: no GPU sent
+        self.give_gpu(admin, "")
+        self.assertNotIn("gpu", training.find_node())
+        self.assertEqual(self.train(task, steps=10).status_code, 200)
+        self.assertIsNone(self.node.jobs["job2"]["gpu"])
+
+    def test_a_gpu_that_is_gone_sets_the_node_back_to_automatic(self):
+        self.node.gpus = [GPU_RTX, GPU_A4000]
+        self.give_gpu(self.admin(), GPU_A4000["uuid"])
+        self.node.gpus = [GPU_RTX, dict(GPU_A4000, uuid="GPU-eeeeeeee-0000-0000-0000-000000000000")]  # replaced
+        task = make_task(self.user)
+        self.assertEqual(self.train(task, steps=10).status_code, 200)
+        self.assertIsNone(self.node.jobs["job1"]["gpu"])
+        self.assertNotIn("gpu", training.find_node())
+        listed = self.client.get(f"{API}/nodes").data["nodes"][0]
+        self.assertEqual((listed["gpu"], listed["gpus_unassigned"]), (None, True))
+
+    def test_the_nodes_list_forgets_a_gpu_that_is_gone_and_keeps_one_it_cannot_see(self):
+        self.node.gpus = [GPU_RTX, GPU_A4000]
+        self.give_gpu(self.admin(), GPU_A4000["uuid"])
+        self.node.gpus = []  # nvidia-smi not answering under a training: not known, kept
+        self.assertEqual(self.client.get(f"{API}/nodes").data["nodes"][0]["gpu"], GPU_A4000["uuid"])
+        self.node.gpus = [GPU_RTX]
+        listed = self.client.get(f"{API}/nodes").data["nodes"][0]
+        self.assertEqual((listed["gpu"], listed["gpus_unassigned"]), (None, False))  # one GPU: nothing to assign
+        self.assertNotIn("gpu", training.find_node())
+
+    def test_a_node_with_one_gpu_or_an_older_node_gets_no_warning_and_no_gpu(self):
+        task = make_task(self.user)
+        for gpus in ([GPU_RTX], None):
+            self.node.gpus = gpus
+            self.assertFalse(self.client.get(f"{API}/nodes").data["nodes"][0]["gpus_unassigned"])
+        # An older node refuses an option it does not know: none is sent
+        self.assertEqual(self.train(task, steps=10).status_code, 200)
+        self.assertEqual(self.status(task)["state"], "completed")
+
+    def test_a_nodes_gpus_are_read_in_the_form_the_page_shows_them(self):
+        info = node_module.checked_info({"gpus": [
+            dict(GPU_RTX, name="<b>x</b>" * 100), {"uuid": 5, "name": "x", "index": 0, "memory_total": 1, "memory_used": 1},
+            dict(GPU_GTX, index=True), dict(GPU_A4000, memory_used="lots"), "GPU", dict(GPU_GTX, compatible="no"),
+        ], "supports": "all"})
+        self.assertEqual([g["index"] for g in info["gpus"]], [1, 0])
+        self.assertEqual(len(info["gpus"][0]["name"]), 120)
+        self.assertTrue(info["gpus"][1]["compatible"])  # only False says it does not fit
+        self.assertEqual(info["supports"], {})
+        self.assertEqual(node_module.checked_info({"gpus": "many"})["gpus"], [])
 
     def test_superusers_add_try_change_reorder_and_remove_nodes_and_nobody_else_can(self):
         other = FakeNode()

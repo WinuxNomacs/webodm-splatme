@@ -118,15 +118,33 @@ check_docker() {
     docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 (docker compose) is not installed: https://docs.docker.com/compose/install/"
 }
 
-# The first GPU's compute capability (6.1 for a GTX 10, 7.5 for a GTX 16 or RTX 20) as nvidia-smi reads it, run as
-# given ("nvidia-smi" on this machine, or a docker run of it); nothing when it can't say (no GPU, an older driver)
+# Every GPU's compute capability (6.1 for a GTX 10, 7.5 for a GTX 16 or RTX 20), one a line, as nvidia-smi reads
+# them, run as given ("nvidia-smi" on this machine, or a docker run of it); nothing when it can't say (no GPU, an
+# older driver)
 compute_cap() {
-    "$@" --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n 1 | tr -d ' \r' \
+    "$@" --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | tr -d ' \r' \
         | grep -E '^[0-9]+\.[0-9]+$' || true
 }
 
 # Whether compute capability $1 is below $2
 cap_below() { awk -v c="$1" -v m="$2" 'BEGIN { exit !(c < m) }'; }
+
+# The newest of compute capabilities $1 (one a line)
+newest_cap() { printf '%s\n' $1 | sort -t. -k1,1n -k2,2n | tail -n 1; }
+
+# Whether trainer $2 runs on one of the GPUs of compute capabilities $1: the legacy image on 6.0 to 7.4, the others
+# on 7.5 and later
+runs_on() {
+    local cap
+    for cap in $1; do
+        if [ "$2" = opensplat-legacy ]; then
+            if cap_below "$cap" 7.5 && ! cap_below "$cap" 6.0; then return 0; fi
+        elif ! cap_below "$cap" 7.5; then
+            return 0
+        fi
+    done
+    return 1
+}
 
 # The trainer an image carries, from its own settings (SPLATNODE_TRAINER_KIND, and SPLATNODE_VARIANT=legacy): opensplat,
 # opensplat-legacy or lichtfeld; nothing for an image that does not say
@@ -140,14 +158,12 @@ image_trainer() {
     esac
 }
 
-# The OpenSplat trainer a GPU of compute capability $1 needs in place of trainer $2: nothing when $2 runs on it, and
-# nothing for LichtFeld Studio or a GPU older than the GTX 10, which no other image helps
+# The OpenSplat trainer GPUs of compute capabilities $1 need in place of trainer $2: nothing when $2 runs on one of
+# them, and nothing for LichtFeld Studio, or GPUs older than the GTX 10, which no other image helps
 other_opensplat() {
-    if [ -z "$1" ] || cap_below "$1" 6.0; then return 0; fi
-    case "$2" in
-        opensplat) if cap_below "$1" 7.5; then echo opensplat-legacy; fi ;;
-        opensplat-legacy) if ! cap_below "$1" 7.5; then echo opensplat; fi ;;
-    esac
+    local other
+    case "$2" in opensplat) other=opensplat-legacy ;; opensplat-legacy) other=opensplat ;; *) return 0 ;; esac
+    if [ -n "$1" ] && ! runs_on "$1" "$2" && runs_on "$1" "$other"; then echo "$other"; fi
 }
 
 # Whether version $1 (major.minor) is below $2
@@ -179,11 +195,13 @@ check_driver() {
     fi
 }
 
-# The trainer for a GPU of compute capability $1: the one asked for (TRAINER), or OpenSplat's legacy image below 7.5
-# and its own otherwise; fails when the image asked for cannot run on that GPU. Nothing to check without a reading.
+# The trainer for GPUs of compute capabilities $1: the one asked for (TRAINER), or the one the newest GPU needs
+# (OpenSplat's legacy image below 7.5, its own otherwise); fails when no GPU can run the image asked for. Nothing to
+# check without a reading.
 fit_trainer() {
-    local cap="$1" asked="$2" older
-    [ -n "$cap" ] || return 0
+    local caps="$1" asked="$2" cap older
+    [ -n "$caps" ] || return 0
+    cap="$(newest_cap "$caps")"
     if cap_below "$cap" 7.5; then older=1; else older=0; fi
     if [ -z "$asked" ]; then
         if [ "$older" = 1 ]; then TRAINER=opensplat-legacy; else TRAINER=opensplat; fi
@@ -191,10 +209,11 @@ fit_trainer() {
     if cap_below "$cap" 6.0; then
         fail "This GPU (compute capability $cap) is older than the GTX 10 series: no splat node runs on it."
     fi
+    runs_on "$caps" "$TRAINER" && return 0
     case "$TRAINER:$older" in
         lichtfeld:1) fail "LichtFeld Studio needs a GTX 16, RTX 20 or newer GPU (this one has compute capability $cap): install with --trainer opensplat-legacy." ;;
         opensplat:1) fail "This GPU (compute capability $cap) needs the legacy node: install with --trainer opensplat-legacy." ;;
-        opensplat-legacy:0) fail "The legacy node is for GPUs older than the GTX 16 and RTX 20 series; this one (compute capability $cap) needs --trainer opensplat, or no --trainer." ;;
+        opensplat-legacy:*) fail "The legacy node is for GPUs older than the GTX 16 and RTX 20 series; this one (compute capability $cap) needs --trainer opensplat, or no --trainer." ;;
     esac
     return 0
 }
@@ -215,13 +234,13 @@ check_gpu() {
     if [ -z "$HOST_CAP" ]; then
         cap="$(compute_cap docker run --rm --gpus all --entrypoint nvidia-smi "$IMAGE")"
         # No trainer asked for, and the standard image downloaded for a GPU that needs the legacy one: that one instead
-        if [ -z "$ASKED" ] && [ -z "${SPLATNODE_IMAGE:-}" ] && [ "$TRAINER" = opensplat ] && [ -n "$cap" ] \
-            && cap_below "$cap" 7.5 && ! cap_below "$cap" 6.0; then
+        if [ -z "$ASKED" ] && [ -z "${SPLATNODE_IMAGE:-}" ] && [ -n "$(other_opensplat "$cap" "$TRAINER")" ] \
+            && [ "$TRAINER" = opensplat ]; then
             drop_pulled
             PULLED=0
             TRAINER=opensplat-legacy
             IMAGE="$(image_of "$TRAINER")"
-            say "This GPU (compute capability $cap) is older than the GTX 16 and RTX 20 series: installing the legacy node instead."
+            say "This GPU (compute capability $(newest_cap "$cap")) is older than the GTX 16 and RTX 20 series: installing the legacy node instead."
             check_driver
             pull_image
             check_gpu
@@ -359,7 +378,7 @@ EOF
         reservations:
           devices:
             - driver: nvidia
-              count: 1
+              count: all
               capabilities: [gpu]
 EOF
         if [ -n "$network" ]; then
@@ -554,7 +573,7 @@ cmd_install() {
     fit_trainer "$HOST_CAP" "$asked"
     [ -n "$TRAINER" ] || TRAINER=opensplat  # no reading here: the container's is checked after the download
     if [ -z "$asked" ] && [ "$TRAINER" = opensplat-legacy ]; then
-        say "This GPU (compute capability $HOST_CAP) is older than the GTX 16 and RTX 20 series: installing the legacy node."
+        say "This GPU (compute capability $(newest_cap "$HOST_CAP")) is older than the GTX 16 and RTX 20 series: installing the legacy node."
     fi
     [ -n "$IMAGE" ] || IMAGE="$(image_of "$TRAINER")"
     if [ -z "$port" ]; then
@@ -597,8 +616,33 @@ cmd_install() {
     INSTALLING=0
     say "The splat node $(node_version) runs with $(node_trainer) (folder $DIR)."
     if [ -n "$webapp" ]; then connect "$webapp"; else print_settings; fi
+    other_gpus
     say ""
     say "Upgrade: $(run_again upgrade)    Uninstall: $(run_again uninstall)"
+}
+
+# install, on a machine of mixed GPUs: the GPUs this node's image does not run on that the other OpenSplat image does,
+# and how to train on them too (a node of their own beside this one)
+other_gpus() {
+    local want index cap name found=""
+    case "$TRAINER" in opensplat-legacy) want=opensplat ;; *) want=opensplat-legacy ;; esac
+    command -v nvidia-smi >/dev/null || return 0
+    while IFS=, read -r index cap name; do
+        cap="$(printf '%s' "$cap" | tr -d ' \r')"
+        printf '%s' "$cap" | grep -Eq '^[0-9]+\.[0-9]+$' || continue
+        if ! runs_on "$cap" "$TRAINER" && runs_on "$cap" "$want"; then
+            found="$found, GPU $(printf '%s' "$index" | tr -d ' ') ($(printf '%s' "$name" | sed 's/^ *//; s/[ \r]*$//'))"
+        fi
+    done < <(nvidia-smi --query-gpu=index,compute_cap,name --format=csv,noheader 2>/dev/null || true)
+    [ -n "$found" ] || return 0
+    say ""
+    if [ "$want" = opensplat-legacy ]; then
+        say "This node does not train on${found#,}: the legacy node does. To use it too, install that node beside this one:"
+        say "  $SELF install --name legacy --trainer opensplat-legacy"
+    else
+        say "This node does not train on${found#,}: the standard node does. To use it too, install that node beside this one:"
+        say "  $SELF install --name standard --trainer opensplat"
+    fi
 }
 
 # upgrade: the published OpenSplat image that runs on this GPU, when the node's does not (a GTX 10 given the standard
@@ -609,12 +653,13 @@ fit_upgrade() {
     if [ -z "$cap" ] && [ -n "$(image_id "$IMAGE")" ]; then
         cap="$(compute_cap docker run --rm --gpus all --entrypoint nvidia-smi "$IMAGE")"
     fi
-    if [ -z "$cap" ] || cap_below "$cap" 6.0; then return 0; fi
-    if [ "$TRAINER" = lichtfeld ] && cap_below "$cap" 7.5; then
-        say "LichtFeld Studio does not run on this GPU (compute capability $cap): uninstall this node, then install again (the legacy node is picked)." >&2
+    [ -n "$cap" ] || return 0
+    if [ "$TRAINER" = lichtfeld ] && ! runs_on "$cap" lichtfeld && runs_on "$cap" opensplat-legacy; then
+        say "LichtFeld Studio does not run on this GPU (compute capability $(newest_cap "$cap")): uninstall this node, then install again (the legacy node is picked)." >&2
     fi
     want="$(other_opensplat "$cap" "$TRAINER")"
     [ -n "$want" ] || return 0
+    cap="$(newest_cap "$cap")"
     # An image pinned to a version, or named by hand, is left as it is
     if [ "$IMAGE" != "$(image_of "$TRAINER")" ]; then
         say "This node's image $IMAGE does not run on this GPU (compute capability $cap): uninstall it, then install again." >&2
@@ -676,14 +721,16 @@ gpu_advice() {
     [ -n "$kind" ] || kind="$(installed_trainer)"
     cap=""
     if command -v nvidia-smi >/dev/null; then cap="$(compute_cap nvidia-smi)"; fi
-    [ -n "$cap" ] || cap="$(node_info | sed -n 's/.*"compute_cap": *"\([0-9][0-9.]*\)".*/\1/p' || true)"
+    # Every GPU's from /info (its gpus, node 0.3.1; gpu before)
+    [ -n "$cap" ] || cap="$(node_info | grep -o '"compute_cap": *"[0-9][0-9.]*"' | grep -o '[0-9][0-9.]*' || true)"
     [ -n "$cap" ] || return 0
-    if [ "$kind" = lichtfeld ] && cap_below "$cap" 7.5 && ! cap_below "$cap" 6.0; then
-        say "LichtFeld Studio does not run on this GPU (compute capability $cap): uninstall this node, then install again (the legacy node is picked)."
+    if [ "$kind" = lichtfeld ] && ! runs_on "$cap" lichtfeld && runs_on "$cap" opensplat-legacy; then
+        say "LichtFeld Studio does not run on this GPU (compute capability $(newest_cap "$cap")): uninstall this node, then install again (the legacy node is picked)."
         return 0
     fi
     want="$(other_opensplat "$cap" "$kind")"
     [ -n "$want" ] || return 0
+    cap="$(newest_cap "$cap")"
     if [ "$image" != "$(image_of "$kind")" ]; then
         say "This node's image $image does not run on this GPU (compute capability $cap): uninstall it, then install again."
     elif [ "$want" = opensplat-legacy ]; then
