@@ -5575,3 +5575,6 @@ node)" with the trainer seeing `CUDA_VISIBLE_DEVICES` set to its UUID; the RTX 3
 the stand-in, SplatMe logged that it forgot the GPU and the box showed the warning again (the node's first answer
 after the change is its previous reading of nvidia-smi, refreshed meanwhile; the next shows the new card). Width
 390: the box and form fit. Still a tester's: a real machine with two GPUs.
+After the merge, the dev stack's legacy node rebuilt with it (`count: all`) trained Sheffield Park's Draft on the
+GTX 1080 in 113 s, 2.6 GB at peak: with one GPU the log has no GPU line and the trainer no `CUDA_VISIBLE_DEVICES`,
+as before.
