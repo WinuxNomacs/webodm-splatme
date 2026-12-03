@@ -903,6 +903,29 @@ anyone who may see the task, its file kept per task until the edits or the model
   model; at 320 px the drawing controls stay in sight; a plain user who may not see the task gets the heading,
   the link back and the reason; no console error.
 
+### Fixes from the release review of 0.6.0 (built 2026-12-02)
+
+All but S, W and Z (the user's choice), each with a test seen failing on the code before (Django in
+`test_splatme.py`, Jest, the node's in `node/tests`), merged branch by branch; Django 239, Jest 275, node 162 on
+WebODM 4.1.1:
+- `review-plugin-0.6.0` (B, J, L, P, T, U, AF and the plugin side of AA; A, F to I, Q, R on Edit Splats):
+  `shown_model` counts the copies added; `CURRENT_VERSION` 0.3.1; a missing GPU stays assigned (`gpu_missing`, the
+  box warns); UUIDs for administrators only, each GPU `assigned`; `edit_node` (a node form saved whole);
+  `MAX_TASK_COPIES` 200 and a `MemoryError` as an `EditsError`; a GPU memory nvidia-smi can't read is None. The
+  editor: the model's Clone Patch drawn without a box (`splatSource`), a drag keeps the anchor, the source counted
+  as the server does (`inBox`), the tool ended by a delete, Undo or Clear, a tap places a model copy, Turn Left,
+  Turn Right, Raise and Lower buttons (`nudgeCopy`, within 20 m), a worker's error shown. Checked live with the
+  `editor-check` skill on both kinds.
+- `review-node-0.6.0` (K, M, V, X, Y, AA, AB): the last GPU reading used when nvidia-smi gives none; `upgrade` in
+  the "no kernel image" messages; `read_job` checks every field's type; `job_gpu` reset in a `finally`; an
+  unreadable number is None; nvidia-smi samples captured (`node/tests/nvidia-smi*.txt`, RTX 5060, driver 615.83,
+  UUID replaced), which found the "CUDA UMD Version" header; `SPLATNODE_PREVIOUS_IMAGE` finishes a failed move;
+  `other_gpus` skips GPUs another installed node covers.
+- `review-release-0.6.0` (AC, AD, AE): the anonymous pull checked before tagging, a ghcr.io error told from "not
+  found", `persist-credentials: false`, timeouts, cross-spawn 7.1.2.
+- `webodm-4.1.1` (E, AG): the dev stack on 4.1.1; `drop_cached_models` removes `model.nxt`.
+- `review-docs-0.6.0` (C, D, N and the documentation's list) and `editing.png` retaken.
+
 ### Release review of 0.6.0 (done 2026-12-02; fixes: all but S, W, Z, the user's choice 2026-12-02)
 
 `main` at 68f2bbf (plugin 0.6.0 to be, node 0.3.1 unpublished), against v0.5.0. Read by five readers in parallel
