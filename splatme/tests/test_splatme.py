@@ -1436,7 +1436,8 @@ class TestSplatMe(BootTestCase):
     def test_an_older_node_is_told_what_it_lacks_and_only_administrators_get_node_addresses(self):
         self.assertIn("lacks Grow Until and datasets over 2 GB; continuing another trainer's model", node_module.update_note("0.2.2"))
         self.assertNotIn("Grow Until", node_module.update_note("0.2.3"))
-        self.assertIsNone(node_module.update_note("0.3.0"))
+        self.assertIn("lacks choosing its GPU on a machine with several: update it to 0.3.1", node_module.update_note("0.3.0"))
+        self.assertIsNone(node_module.update_note("0.3.1"))
         self.assertNotIn("url", self.client.get(f"{API}/node").data)
         admin = APIClient()
         admin.login(username="testsuperuser", password="test1234")
@@ -2110,11 +2111,11 @@ class TestSplatMe(BootTestCase):
         res = admin.post(f"{API}/node", {"url": self.node.url, "save": False}, format="json")
         self.assertIsNone(res.data["error"])
         self.assertIn("lacks Grow Until", res.data["node"]["update"])
-        self.assertIn("0.3.0 or later", res.data["node"]["update"])
+        self.assertIn("0.3.1 or later", res.data["node"]["update"])
         self.node.version = "0.2.3"
         res = admin.post(f"{API}/node", {"url": self.node.url, "save": False}, format="json")
-        self.assertEqual(res.data["node"]["update"], "Node 0.2.3 trains, but lacks continuing another trainer's model: update it to 0.3.0 or later.")
-        self.node.version = "0.3.0"
+        self.assertEqual(res.data["node"]["update"], "Node 0.2.3 trains, but lacks continuing another trainer's model; choosing its GPU on a machine with several: update it to 0.3.1 or later.")
+        self.node.version = "0.3.1"
         res = admin.post(f"{API}/node", {"url": self.node.url, "save": False}, format="json")
         self.assertIsNone(res.data["node"]["update"])
 
@@ -2750,6 +2751,18 @@ class TestSplatMe(BootTestCase):
         copies = rows[[0, 0]].copy()
         copies[:, 0], copies[:, 2] = [3, 10], [5.4, 5]  # x and z (its box raised with it still holds row 1)
         self.assertEqual(self.converted, [header.replace(b"vertex 4", b"vertex 5") + rows[[0, 2, 3]].tobytes() + copies.tobytes()])
+
+    def test_a_copy_that_replaces_as_many_splats_as_it_adds_is_applied(self):
+        task, header, rows = self.trained_task()  # at (0, 0), (3, 0), (0.5, -0.5), (0, -1.5), all at z 5
+        # One splat copied over one splat: as many in the model after as before, yet not the same model
+        clone = {"type": "clonepatch", "source": {"center": [0, 0, 5], "size": [0.4, 0.4, 1], "turn": 0},
+                 "copies": [{"position": [3, 0, 5], "turn": 0, "raise": 0, "mode": "replace"}]}  # fmt: skip
+        self.assertEqual(self.put_edits(task, [clone]).status_code, 200)
+        self.apply(task)
+        self.assertEqual(self.status(task)["apply"]["state"], "completed", self.status(task)["apply"])
+        copy = rows[[0]].copy()
+        copy[:, 0] = 3
+        self.assertEqual(self.converted, [header + rows[[0, 2, 3]].tobytes() + copy.tobytes()])
 
     def test_a_brush_with_bad_strokes_size_or_view_is_refused(self):
         task, _, _ = self.trained_task()

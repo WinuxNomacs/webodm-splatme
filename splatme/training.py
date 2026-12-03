@@ -1978,7 +1978,8 @@ def shown_model(task, trained, work, use_boundary, report=None, use_edits=True, 
         raise EditsRemoveAll()
     removed = {name: counts[name] or None for name in counts}
     removed["made_with"] = made_with  # which edits it was made with (edits.fingerprint): see set_shown
-    if kept == 0 or (kept == total and not change):
+    # Copies added count in kept: as many as were removed still make another model
+    if kept == 0 or (kept == total and not change and not counts["copied"]):
         return trained, removed
     return dest, removed
 

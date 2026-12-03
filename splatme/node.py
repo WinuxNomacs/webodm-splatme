@@ -10,10 +10,11 @@ MIN_VERSION = (0, 2, 0)
 # The first node that keeps a job's ref (to find a job whose upload's answer was lost)
 REF_VERSION = (0, 2, 2)
 # The node this SplatMe was released with: an older one trains, without what came since
-CURRENT_VERSION = (0, 3, 0)
+CURRENT_VERSION = (0, 3, 1)
 # What each node version added that SplatMe uses, for the notice to an older node's administrator
 ADDED = (((0, 2, 3), "Grow Until and datasets over 2 GB"),
-         ((0, 3, 0), "continuing another trainer's model"))
+         ((0, 3, 0), "continuing another trainer's model"),
+         ((0, 3, 1), "choosing its GPU on a machine with several"))
 CREATE_TIMEOUT = 600  # seconds the node may take to answer a new job, once its zip is sent
 KIND = re.compile(r"^[a-z0-9_-]{1,32}$")
 
