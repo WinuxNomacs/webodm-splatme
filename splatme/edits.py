@@ -71,6 +71,8 @@ COLOURS = ("brightness", "contrast", "saturation", "warmth")  # Colour Adjust's 
 SH_C0 = 0.28209479177387814  # a gaussian's colour is 0.5 + SH_C0 * f_dc
 LUMA = (0.2126, 0.7152, 0.0722)  # how much each of red, green and blue counts in a colour's lightness
 MAX_COPIES = 50  # a Clone Patch's copies
+# A task's Clone Patches' copies together: each in Replace tests every splat of the model, in Apply and in a download
+MAX_TASK_COPIES = 200
 MAX_RAISE = 20  # metres a copy is raised or lowered, at most
 COPY_MODES = ("add", "replace")
 MAX_SOURCE_SPLATS = 200_000  # the splats a Clone Patch's source holds, at most
@@ -163,6 +165,8 @@ def clean(given):
             out.append(clean_edit)
         else:
             raise EditsError(f"Edit {i} is of an unknown kind.")
+    if sum(len(e["copies"]) for e in out if e["type"] == "clonepatch") > MAX_TASK_COPIES:
+        raise EditsError(f"A task's Clone Patches can have at most {MAX_TASK_COPIES} copies in all.")
     return out
 
 
@@ -171,7 +175,7 @@ def clean_clone(edit, i):
     if not isinstance(source, dict):
         raise EditsError(f"Edit {i}'s source must be a box.")
     copies = edit.get("copies")
-    # None while its source is set up, before the first copy is placed
+    # Empty while its source is set up, before the first copy is placed
     if not isinstance(copies, list) or len(copies) > MAX_COPIES:
         raise EditsError(f"Edit {i} must have at most {MAX_COPIES} copies.")
     clean_copies = []

@@ -1959,7 +1959,11 @@ def shown_model(task, trained, work, use_boundary, report=None, use_edits=True, 
             if check:
                 check()
             base = (lambda rows: inside(rows, 0)) if inside else None
-            found = edits.copies(data, shapes, floaters, base, check)
+            try:
+                found = edits.copies(data, shapes, floaters, base, check)
+            except MemoryError:
+                # As the floaters: a training goes on without the edits, Apply fails, both saying why
+                raise edits.EditsError("Clone Patch's copies could not be made: not enough memory. Place fewer copies, or make their sources smaller.") from None
             if found is not None:
                 counts["copied"] = len(found)
             return found

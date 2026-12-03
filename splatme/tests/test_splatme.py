@@ -2786,6 +2786,17 @@ class TestSplatMe(BootTestCase):
         copies[:, 0], copies[:, 2] = [3, 10], [5.4, 5]  # x and z (its box raised with it still holds row 1)
         self.assertEqual(self.converted, [header.replace(b"vertex 4", b"vertex 5") + rows[[0, 2, 3]].tobytes() + copies.tobytes()])
 
+    def test_copies_too_large_for_memory_fail_apply_with_the_reason(self):
+        task, _, _ = self.trained_task()
+        clone = {"type": "clonepatch", "source": {"center": [0, 0, 5], "size": [0.4, 0.4, 1], "turn": 0},
+                 "copies": [{"position": [3, 0, 5], "turn": 0, "raise": 0, "mode": "add"}]}  # fmt: skip
+        self.assertEqual(self.put_edits(task, [clone]).status_code, 200)
+        with mock.patch.object(edits, "copies", side_effect=MemoryError()):
+            self.apply(task)
+        applied = self.status(task)["apply"]
+        self.assertEqual(applied["state"], "failed", applied)
+        self.assertIn("Clone Patch's copies could not be made: not enough memory", applied["error"])
+
     def test_a_copy_that_replaces_as_many_splats_as_it_adds_is_applied(self):
         task, header, rows = self.trained_task()  # at (0, 0), (3, 0), (0.5, -0.5), (0, -1.5), all at z 5
         # One splat copied over one splat: as many in the model after as before, yet not the same model
@@ -4292,3 +4303,9 @@ class TestClonePatchOnSplats(BootTestCase):
         with mock.patch.object(edits, "MAX_COPIED_SPLATS", 8), self.assertRaises(edits.EditsError) as raised:
             edits.copies(rows, [edit])
         self.assertIn("at most 8 splats", str(raised.exception))
+        # The copies of a task's Clone Patches together: each copy in Replace tests every splat of the model
+        full = self.clone((0, 0, 0), (1, 1, 1), [((5, 0, 0), 0, 0, "replace")] * 50)
+        self.assertEqual(len(edits.clean([full] * 4)), 4)
+        with self.assertRaises(edits.EditsError) as raised:
+            edits.clean([full] * 4 + [self.clone((0, 0, 0), (1, 1, 1), [((5, 0, 0), 0, 0, "add")])])
+        self.assertIn("at most 200 copies in all", str(raised.exception))
