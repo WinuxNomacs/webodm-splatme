@@ -8,13 +8,13 @@ A [WebODM](https://github.com/WebODM/WebODM) plugin that trains a task's Gaussia
 WebODM can export a task's training data and display a trained splat model, but the training itself is done by
 hand in other software. SplatMe does that step: one button on its Tasks page trains a task's splats on a GPU and
 puts the model in the task's 3D view. A task can also be set to train by itself when its processing completes.
-Its editor crops a trained model and cleans it of floaters, and repairs WebODM's textured 3D model: it removes
-floating pieces and objects, fills holes, copies good patches over bad ones, and straightens, smooths and moves
-surfaces.
+Its editor crops a trained model, cleans it of floaters and copies good patches of it over bad ones, and repairs
+WebODM's textured 3D model: it removes floating pieces and objects, fills holes, copies good patches over bad ones,
+and straightens, smooths and moves surfaces.
 
 ![A thermal task's trained splats in WebODM's 3D view](assets/screenshots/model.png)
 
-**Status: experimental.** It has been used on WebODM 4.0.0, 4.0.1 and 4.1.0 in Docker with an 8 GB NVIDIA GPU. See the
+**Status: experimental.** It has been used on WebODM 4.0.0 to 4.1.1 in Docker with an 8 GB NVIDIA GPU. See the
 [releases](https://github.com/WinuxNomacs/webodm-splatme/releases) and the [changelog](changelog.md). Problems
 and ideas go in the repository's [issues](https://github.com/WinuxNomacs/webodm-splatme/issues).
 
@@ -32,8 +32,8 @@ and ideas go in the repository's [issues](https://github.com/WinuxNomacs/webodm-
 - **[Getting Started](getting-started.md)**: a fresh install from start to a first trained model, and an upgrade.
 - [Install, Upgrade, Uninstall](install.md): the reference for each, and what an uninstall leaves.
 - [Using SplatMe](using.md): training, its options, following a training, and training automatically.
-- [Editing Splats](editing.md): cropping a trained model, removing floaters, adjusting its colours, and
-  downloading it.
+- [Editing Splats](editing.md): cropping a trained model, removing floaters, copying good patches over bad ones,
+  adjusting its colours, and downloading it.
 - [Editing the 3D Model](editing-model.md): cleaning up and repairing WebODM's textured model: removing floating
   pieces and objects, filling holes, flattening, smoothing, straightening and moving surfaces, cloning texture, and
   copying patches of the model.

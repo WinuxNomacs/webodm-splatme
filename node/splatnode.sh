@@ -14,7 +14,7 @@
 #   is a new install (uninstall, then install), or a second node beside it (--name). When WebODM runs on this machine (its webapp container is found,
 #   or named with --webodm), the node joins WebODM's Docker network, listens on this machine only, and SplatMe's
 #   settings get its address and token; otherwise (or with --standalone) it listens on every address, and the
-#   address and token are printed to enter on SplatMe's page in WebODM's Administration.
+#   address and token are printed to enter on SplatMe > Node Settings in WebODM.
 #   A failed install is undone, so it can be run again.
 # upgrade: pulls the newest image, writes the compose file again and restarts the node, then deletes the previous
 #   image (when the new one does not start, the next upgrade that starts it deletes it); its jobs, token and port
@@ -496,7 +496,7 @@ print_settings() {
     [ -n "$host" ] || host="$(hostname -I 2>/dev/null | awk '{print $1}')"
     [ -n "$host" ] || host="<this machine's address>"
     say ""
-    say "On SplatMe's page in WebODM (Administration > SplatMe), press Add a Splat Node, enter these, then Test Connection:"
+    say "In WebODM, on SplatMe > Node Settings, press Add a Splat Node, enter these, then Test Connection:"
     say "  Address: http://$host:$(env_value SPLATNODE_PORT)"
     say "  Token:   $(env_value SPLATNODE_TOKEN)"
 }

@@ -17,9 +17,10 @@
 
     ![The Train Splats dialog with Advanced open](assets/screenshots/train.png){ width="400" }
 
-    With two or more splat nodes set up (Administration → SplatMe), **Splat Node** at the top of the dialog
+    With two or more splat nodes set up (SplatMe → Node Settings), **Splat Node** at the top of the dialog
     chooses the one that trains, the default first; the options below are its trainer's, and SplatMe keeps each
-    trainer's own saved options. Two nodes on one GPU share its memory: two trainings at once may run out of it.
+    trainer's own saved options. Two nodes on one GPU share its memory: two trainings at once may run out of it. On a
+    machine with several GPUs, give each node its own ([Several GPUs](splat-node.md#several-gpus)).
 
     **Advanced** has the steps, the image size and the most gaussians as numbers:
 
@@ -88,7 +89,7 @@
     be continued.
 
     **Continue From Step** is offered on any splat node whose trainer can read the model, whichever trainer made
-    it: a node of 0.3.0 continues a model of OpenSplat or LichtFeld Studio, at the model's SH degree (OpenSplat
+    it: a node of 0.3.0 or later continues a model of OpenSplat or LichtFeld Studio, at the model's SH degree (OpenSplat
     takes 1 to 3, LichtFeld Studio 0 to 3). A node that can't (an older node, given another trainer's model, or a
     model of an SH degree its trainer can't take) says why and names the nodes that can; on it the training
     starts over. Train Splats opens on a node that can when the default can't. A model continued on the other
@@ -126,7 +127,7 @@
     another New Task With Splats waits until it is done.
     Unticked, or made from WebODM's own Select Images and GCP, the task is an ordinary one. The panel
     starts with the user's own options, saved on **SplatMe → Settings** (**New Task With Splats**); until they
-    save some, with the administrators' defaults from **Administration → SplatMe** (High until they change
+    save some, with the administrators' defaults from **SplatMe → Node Settings** (High until they change
     them). On **SplatMe → Tasks**, a task's row shows **Train Splats When Completed** (On or Off), with **Change**
     for those who may train it, which switches the training on or off and changes its options. A training that could not start shows on the task
     as a failed training, with the reason.
@@ -140,4 +141,4 @@ Trainings waiting on the node do not hold up WebODM's own processing.
 
 Every user sees on **SplatMe → Settings** each splat node's name, whether it is ready, its GPU and its queue (never
 its address or token, and what is wrong with it only as "ask an administrator"). The nodes' addresses and tokens
-are on **Administration → SplatMe**, for superusers (staff see the page without them).
+are on **SplatMe → Node Settings**, for superusers (staff see the page without them).

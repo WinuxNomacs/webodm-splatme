@@ -3,9 +3,9 @@
 WebODM's textured 3D model often has small holes where no photo saw the surface, loose bits floating around the
 scene, bumpy roofs and walls, crooked gutters, broken shingles, parts sitting too low, and things you would rather
 not show (a parked car, a person). **Edit** repairs it: it removes pieces, fills holes, flattens, smooths,
-straightens and moves surfaces, removes objects, and copies the texture of a good area over a bad one. Most
-repairs are adjusted a step at a time. The edits are kept with the task, and the model's original files are kept
-too, so nothing is lost.
+straightens and moves surfaces, removes objects, and copies the texture of a good area, or a whole good piece
+of the model, over a bad one. Most repairs are adjusted a step at a time. The edits are kept with the task, and
+the model's original files are kept too, so nothing is lost.
 
 ## Opening the Editor
 
@@ -95,7 +95,7 @@ made level, or set to a pitch. Picked in the list, any point of the line can be 
 
 **Clone Patch** copies a good piece of the model, its shape and its texture, to other places: lawn over a patchy
 lawn, a whole piece of roof over a broken one, a bush, a window. First outline the good piece, as a **Rectangle**
-or a **Circle** (drag across it; what it takes lights up as you drag) or a **Polygon** (click its corners; a line
+(drag across it), a **Circle** (drag from its middle outward; what either takes lights up as you drag) or a **Polygon** (click its corners; a line
 follows the pointer from the last, and a double-click on a corner, or **Finish**, closes it; Backspace takes back
 the last corner). The view holds still while you outline.
 
@@ -104,9 +104,10 @@ first). Drag the arrows beside the outline up or down, or turn the wheel, to rea
 ground under it) or less deep; the surface at the front is always taken. **Outline Again** starts over, and **Place
 Copies** goes on once something is lit.
 
-Then move the pointer over the model: a copy follows it, lying on the surface under the pointer. Click to place it,
-as many times as needed (up to 50 copies). The wheel turns the next copy (15 degrees a notch), Up and Down raise or
-lower it (5 cm a press), and dragging still turns the view (Shift+wheel zooms). Each copy is one of:
+Then move the pointer over the model: a copy follows it, lying on the surface under the pointer. Click or tap to
+place it, as many times as needed (up to 50 copies). The wheel or the panel's turn buttons turn the next copy (15
+degrees a step), Up and Down or the arrow buttons raise or lower it (5 cm a press, up to 20 m), and dragging still
+turns the view (Shift+wheel zooms). Each copy is one of:
 
 - **Fill**: the copy fills the holes under it, and the surface under the rest of it keeps its shape but takes the
   copy's texture. For a patch of lawn or gravel, or roof over a roof that is the right shape.
@@ -160,7 +161,7 @@ are now. **Cancel**, beside the button while it runs, stops it and leaves the mo
 
 The first update keeps the model's original files in the task's `data/splatme/model` folder, and every update
 starts from them, so edits never pile up. To make the model whole again, **Clear Edits**, then **Update the
-Model**. The Clone brush, Clone Patch's Fill copies and the wide fills share one texture of at most 16,384 pixels
+Model**. The Clone brush, Clone Patch's copies and the wide fills share one texture of at most 16,384 pixels
 a side: an update that needs more is refused and says so (clone less of the model, or fill fewer wide holes).
 
 **Textured Model (3D Tiles)** and **All** in WebODM's Download menu keep the unedited model, for anyone who may
