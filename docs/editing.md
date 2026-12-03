@@ -1,7 +1,8 @@
 # Editing Splats
 
 A trained model often has haze and stray splats around the scene (floaters), or more ground than you want to
-show. **Edit** crops it to the part you want, removes what you don't and can adjust its colours. The edits are kept
+show. **Edit** crops it to the part you want, removes what you don't, copies good patches over bad ones and can
+adjust its colours. The edits are kept
 with the task and cut a copy of the model SplatMe trained, so nothing is lost. A training of the task, later
 (**Continue From Step** or a new one), applies them again.
 
@@ -52,12 +53,12 @@ the task's boundary when the model was trained with **Crop to Boundary**.
 - **Clone Patch**: copies a good patch of splats over what should be covered or replaced. It adds a box over what
   is in the middle of the view, with the same handles and fields as a box's: put it round the good patch and what stands on it (the panel
   says how many splats it copies, up to 200,000). **Place Copies** then puts a copy on the splat under the pointer
-  at each click, at the height of most of the splats it copies (their median, found when placing starts), so a
-  patch of ground lands on the surface clicked; the wheel turns it,
-  Up and Down raise and lower it, and **Done** (or Escape) ends. **Add** puts a copy over what is there, the
+  at each click or tap, at the height of most of the splats it copies, so a patch of ground lands on the surface
+  clicked; the wheel or the panel's buttons turn it, Up and Down or the arrow buttons raise and lower it (by up to
+  20 m), and **Done** (or Escape) ends. **Add** puts a copy over what is there, the
   splats blending where they overlap; **Replace** first removes what is inside its box where it lands, so an
-  object copies whole. Each copy is one **Undo**; an edit holds 50 copies, and **Place More Copies**, in the
-  list, adds to it. A copy takes the splats as the edits above it leave them, and the edits below it act on the
+  object copies whole. Each copy is one **Undo**; an edit holds 50 copies, a task's Clone Patches 200 in all,
+  and **Place More Copies**, in the list, adds to an edit. A copy takes the splats as the edits above it leave them, and the edits below it act on the
   copies too. Only the trained splats are copied, never another Clone Patch's copies.
 - **Remove Floaters**: removes the splats far from the rest and the oversized ones (the smears and streaks across
   the sky), judged on the whole trained model. Its strength, in the list, is **Light**, **Medium** (the start) or

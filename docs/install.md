@@ -24,7 +24,7 @@ By a WebODM administrator, in this order:
     GPU), checks the GPU and starts the node; a failed install is undone. **On WebODM's machine** the node joins
     WebODM's Docker network, listens on that machine only, and is added to SplatMe's settings: nothing to enter.
     **On another machine** (or `--standalone`) it listens on port 3100 and prints its address and token: on
-    **Administration → SplatMe**, **Add a Splat Node**, enter them, **Test Connection**, then **Save**. The
+    **SplatMe → Node Settings**, **Add a Splat Node**, enter them, **Test Connection**, then **Save**. The
     connection is plain HTTP: let only WebODM's machine reach that port, or put an
     [HTTPS proxy](splat-node.md#https-to-a-node-on-another-machine) in front of it.
 
@@ -38,7 +38,7 @@ By a WebODM administrator, in this order:
     | `--name <name>` | A node of its own beside the first, for both trainers on one machine ([Trainers](splat-node.md#trainers)); every command takes it |
 
     `connect` adds a node installed before the plugin to SplatMe's settings, and moves a node to a reinstalled
-    WebODM's network. These commands, each with a **Copy** button, are also on **Administration → SplatMe**
+    WebODM's network. These commands, each with a **Copy** button, are also on **SplatMe → Node Settings**
     (behind **How to Install a Splat Node** once a node is set up).
 
 Then train a task on **SplatMe → Tasks**: see [Using SplatMe](using.md), or [Getting Started](getting-started.md) for a first training.
@@ -55,8 +55,9 @@ Between trainings: a training running during an upgrade picks up again or fails 
 - **The splat node**: `curl -fsSL …/splatnode.sh | bash -s upgrade` (the same address as above) downloads the
     newest image, restarts the node keeping its jobs, token and port, and
     deletes the previous image. While the node trains it asks first, as the restart fails that training; with no
-    terminal to ask on it stops (`upgrade --force` goes on). SplatMe 0.5.0 trains on a node of version 0.2.0 or
-    later; 0.2.3 adds Grow Until and datasets over 2 GB, and 0.3.0 continuing a model the other trainer made.
+    terminal to ask on it stops (`upgrade --force` goes on). SplatMe 0.6.0 trains on a node of version 0.2.0 or
+    later; 0.2.3 adds Grow Until and datasets over 2 GB, 0.3.0 continuing a model the other trainer made, and 0.3.1
+    choosing its GPU on a machine with several.
     **Test Connection** says what an older node lacks.
 
 ## Uninstall

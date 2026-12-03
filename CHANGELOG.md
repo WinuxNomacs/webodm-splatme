@@ -5,35 +5,42 @@ where a release needs a newer one.
 
 ## Unreleased
 
-Works on WebODM 4.0.0 and later again (0.5.0 asked for 4.0.1, which nothing in it needed), and tested on 4.1.0.
+Clone Patch on the splats and on the 3D model, GTX 10 series GPUs, and several GPUs on one machine. Works on WebODM
+4.0.0 and later again, and tested on 4.1.1. Needs splat node 0.3.1 for GTX 10 GPUs and for choosing a GPU on a
+machine with several; SplatMe still trains on a node of 0.2.0 or later.
 
+- **Clone Patch** on the splats (Edit Splats): a box round a good patch of splats, then copies of it placed with
+  clicks, turned and raised, over what is there (**Add**) or in its place (**Replace**). Each splat's
+  view-dependent colour turns with its copy. An edit holds 50 copies, a task's Clone Patches 200 in all.
 - **Clone Patch** on the 3D model (Edit Splats, **3D Model**, under Repair): outline a good piece of the model as a
   rectangle, circle or polygon, reaching as deep behind its surface as needed, then place copies of it, shape and
   texture, over holes (**Fill**) or over what should go (**Replace**), each turned and raised as needed.
+- On a touch screen, both Clone Patches place a copy with a tap, and turn and raise it with buttons in the panel.
 - **Add Box** and **Move** put their box in the middle of the view, not of the model, a third of the view's height
   across; the picked box is shaded in its colour, so what it covers shows.
-- SplatMe's admin page is also **SplatMe → Node Settings**, for staff, and on WebODM 4.1.0 and later WebODM itself
-  lists it under Administration and gives SplatMe's row in **Administration → Plugins** a settings button. SplatMe
-  no longer adds its item to Administration's menu itself.
-- **Clone Patch** on the splats (Edit Splats): a box round a good patch of splats, then copies of it placed with
-  clicks, turned and raised, over what is there (**Add**) or in its place (**Replace**). Each splat's
-  view-dependent colour turns with its copy.
+- SplatMe's admin page is now **SplatMe → Node Settings**, for staff: SplatMe no longer adds its own item to
+  Administration's menu, so on WebODM 4.0.x that is the only way to it. WebODM 4.1.0 and later list it under
+  Administration themselves and give SplatMe's row in **Administration → Plugins** a settings button.
+- On WebODM 4.1.1, whose 3D view streams a copy of a task's model it makes once, the 3D view shows the model
+  **Update the Model** made: SplatMe removes that copy too.
 - **GTX 10 series GPUs**: a legacy splat node (`ghcr.io/winuxnomacs/splatme-node-legacy`, OpenSplat built with
   CUDA 12.6), which `splatnode.sh install` picks by itself on a GPU older than the GTX 16 and RTX 20 series
-  (`--trainer opensplat-legacy`). The install refuses an image the GPU can't run before downloading it, and a
-  training that fails for that reason says which node to install. `splatnode.sh upgrade` moves a node installed on
-  such a GPU before (on the standard image, which can't train there) to the legacy image, and `status` says when a
-  node needs it. Without the script, `node/compose.legacy.yml` runs it from a checkout. Splat node 0.3.1; SplatMe
-  still works with 0.2.0 and later.
+  (`--trainer opensplat-legacy`). The install refuses an image the GPU can't run, before downloading it when the
+  machine has `nvidia-smi`, and a training that fails for that reason says to run `splatnode.sh upgrade`.
+  `splatnode.sh upgrade` moves a node installed on such a GPU before (on the standard image, which can't train
+  there) to the legacy image, and `status` says when a node needs it. Without the script, `node/compose.legacy.yml`
+  runs it from a checkout.
 - **Several GPUs**: a splat node is given every GPU on its machine (`splatnode.sh upgrade` gives them to a node
   installed before) and trains each job on one. It picks the first its image runs on, unless a GPU is assigned to
-  it: **Edit** on SplatMe's admin page has a **GPU** field once the node has two or more, and the node's box shows
-  a warning until one is assigned. A GPU that is removed or replaced sets the node back to automatic. On a machine
-  with a GTX 10 and a newer GPU, the install picks the newer GPU's node and gives the command for the legacy node
-  beside it. Splat node 0.3.1.
+  it: **Edit** on SplatMe → Node Settings has a **GPU** field once the node has two or more, and the node's box shows
+  a warning until one is assigned. An assigned GPU no longer on the machine stays assigned: the node picks one
+  meanwhile, and its box warns until the GPU is back or another is assigned. On a machine with a GTX 10 and a newer
+  GPU, the install picks the newer GPU's node and gives the command for the legacy node beside it. Checked only with
+  a simulated second GPU so far: reports are welcome in the
+  [issues](https://github.com/WinuxNomacs/webodm-splatme/issues).
 - **The splat node's error messages**: a driver too old for the node's CUDA is named as such: `splatnode.sh install`
-  and `upgrade` check it before downloading the image, and a training says so too (Docker Desktop lets such a node
-  start). A training that fails in CUDA gives CUDA's own reason instead of the last line of its stack trace.
+  and `upgrade` check it before downloading the image when the machine has `nvidia-smi`, and a training says so
+  too. A training that fails in CUDA gives CUDA's own reason instead of the last line of its stack trace.
 
 ## 0.5.0 (2026-11-27)
 

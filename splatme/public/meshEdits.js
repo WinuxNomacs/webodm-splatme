@@ -2592,7 +2592,7 @@ export function packParts(parts, resultPositions){
     }
     const width = right, height = y + shelf;
     if (height > MAX_TEXTURE){
-        throw new Error("The Clone brush and the wide fills cover too much of the model for one texture (" + MAX_TEXTURE.toLocaleString("en-US") +
+        throw new Error("The Clone brush, Clone Patch's copies and the wide fills cover too much of the model for one texture (" + MAX_TEXTURE.toLocaleString("en-US") +
             " texels a side): clone less of it, or fill fewer wide holes.");
     }
     const rgba = new Uint8ClampedArray(width * height * 4);

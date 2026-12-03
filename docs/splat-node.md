@@ -26,8 +26,9 @@ it again with the other, or install the other beside it.
 container (`splatnode-<name>`), name on WebODM's network (`http://splat-node-<name>:3100`) and port (the first free
 one from 3100, unless `--port`). SplatMe lists it as `<name>`; the node installed without `--name` is listed under
 its trainer's name. Every command takes the same `--name` to act on that node (`upgrade --name lichtfeld`,
-`uninstall --name lichtfeld`), and `status` names the other nodes installed. The nodes share the GPU: two
-trainings at once may run out of its memory.
+`uninstall --name lichtfeld`), and `status` names the other nodes installed. On one GPU the nodes share it: two
+trainings at once may run out of its memory. On a machine with several GPUs, assign each node its own
+([Several GPUs](#several-gpus)).
 
 | Trainer | Image (tagged with the node's version and `latest`) | On disk |
 | --- | --- | --- |
@@ -42,16 +43,18 @@ LichtFeld Studio's first training on a GPU starts about 2 minutes late: it build
 
 The nodes above run on GTX 16 and RTX 20 to RTX 50 series GPUs (compute capability 7.5 and later). For a GTX 10
 series GPU (Pascal, 6.1; also 6.0 and Volta's 7.0), the install picks the legacy node by itself: the same OpenSplat,
-built with CUDA 12.6 and the libtorch made for it, as PyTorch's CUDA 12.8 builds no longer run on these GPUs.
-`--trainer opensplat-legacy` asks for it; the install refuses it on a newer GPU, and refuses the other two on an
-older one, before downloading anything. SplatMe and `status` show its trainer as "OpenSplat 1.2.2 (legacy GPUs)".
+built with CUDA 12.6 and the libtorch made for it. `--trainer opensplat-legacy` asks for it; the install refuses
+it on a newer GPU, and refuses the other two on an older one: before downloading anything when the machine has
+`nvidia-smi`, otherwise after the download, before the node starts. SplatMe and `status` show its trainer as "OpenSplat 1.2.2 (legacy GPUs)".
 
 - OpenSplat only: LichtFeld Studio needs a GTX 16, RTX 20 or newer GPU.
 - These GPUs are slower, and a GTX 1060 has 6 GB or less: lower the Image Size or Max Gaussians when a training
   runs out of memory.
 - Needs an NVIDIA driver that runs CUDA 12.6 (560 or later; the other nodes need CUDA 12.8, 570 or later). The
-  install and `upgrade` check it before downloading the image.
-- A training that fails with "This node's image does not run on this GPU" names the node to install instead.
+  install and `upgrade` check it before downloading the image when the machine has `nvidia-smi`.
+- A training that fails with "This node's image does not run on this GPU" says to run `splatnode.sh upgrade`,
+  which moves the node to the image its GPU needs. On a LichtFeld Studio node it says to uninstall the node and
+  install the legacy one.
 - A node installed on one of these GPUs before the legacy node existed has the standard image, which can't train
   there: `splatnode.sh upgrade` moves it to the legacy image, keeping its jobs, token and port (and moves a legacy
   node to the standard image after a change to a newer GPU). `status` says when a node needs it.
@@ -59,13 +62,18 @@ older one, before downloading anything. SplatMe and `status` show its trainer as
 ### Several GPUs
 
 A node can use every GPU on its machine, and trains each job on one of them. Left on **Automatic**, it uses the
-first GPU its image runs on. With two or more GPUs, SplatMe's admin page shows the node's box in the warning colour
+first GPU its image runs on. With two or more GPUs, the node's box on **SplatMe → Node Settings** shows a warning
 until a GPU is assigned: **Edit** the node and choose one under **GPU**, which offers only the GPUs the node's image
-runs on. If the assigned GPU is removed or replaced, the node goes back to Automatic (SplatMe logs it), and the box
-shows the warning again. The job's log names the GPU it trains on.
+runs on. If the assigned GPU is no longer on the machine (removed, replaced, or lost until a reboot), it stays
+assigned: trainings use the GPU the node picks meanwhile, and the box shows a warning until the GPU is back or
+another is assigned. On such a machine, the job's log names the GPU it trains on.
+
+Several GPUs have been checked only with a simulated second GPU so far: if you train on a machine with several,
+please say how it went in the [issues](https://github.com/WinuxNomacs/webodm-splatme/issues).
 
 - **Two trainings at once**: the node trains one job at a time. To train on two GPUs at once, install a second
-  node (`splatnode.sh install --name <name>`), add it in SplatMe and assign each node its own GPU.
+  node (`splatnode.sh install --name <name>`) and assign each node its own GPU. On WebODM's machine the second
+  node is added to SplatMe by itself; installed `--standalone`, add it with **Add a Splat Node**.
 - **Mixed GPUs** (a GTX 10 with a newer card): the install picks the node for the newest GPU, then names the
   GPUs it can't train on and gives the command that installs the [legacy node](#older-gpus-gtx-10-series) beside
   it.
@@ -99,15 +107,16 @@ Its API ([node/splatnode.py](https://github.com/WinuxNomacs/webodm-splatme/blob/
 
 Each image holds its trainer's licence beside the trainer, and its `splatme.trainer.source` label links to the
 trainer's source at the commit it was built from. The node's own code (`splatnode.py`) is SplatMe's, AGPL-3.0.
-Both images are built by a Dockerfile in this repository, at the release's tag, which pins every source they are
+Each image is built by a Dockerfile in this repository, at the release's tag, which pins every source it is
 built from. This is where to find them, not legal advice.
 
 | Image | Licences (in the image) | Built from |
 | --- | --- | --- |
 | `splatme-node` | OpenSplat: AGPL-3.0 (`/opt/opensplat/LICENSE.txt`) | [OpenSplat](https://github.com/WebODM/OpenSplat) at the commit of [node/Dockerfile](https://github.com/WinuxNomacs/webodm-splatme/blob/main/node/Dockerfile)'s `OPENSPLAT_COMMIT`, and PyTorch's libtorch (2.7.1 for CUDA 12.8, by checksum) |
+| `splatme-node-legacy` | OpenSplat: AGPL-3.0 (`/opt/opensplat/LICENSE.txt`) | The same as `splatme-node`, built with [node/legacy.args](https://github.com/WinuxNomacs/webodm-splatme/blob/main/node/legacy.args): CUDA 12.6, and PyTorch's libtorch 2.7.1 for CUDA 12.6, by checksum |
 | `splatme-node-lichtfeld` | LichtFeld Studio: GPL-3.0-or-later with its NVIDIA GPU library exception (`/opt/lichtfeld/LICENSE`, `LICENSE-EXCEPTION.txt`); the libraries built with it, each with its licence (`/opt/lichtfeld/THIRD-PARTY-LICENSES.md`) | [LichtFeld Studio](https://github.com/MrNeRF/LichtFeld-Studio) at the commit of [node/lichtfeld.Dockerfile](https://github.com/WinuxNomacs/webodm-splatme/blob/main/node/lichtfeld.Dockerfile)'s `LFS_COMMIT`, its libraries from [vcpkg](https://github.com/microsoft/vcpkg) at `VCPKG_COMMIT` |
 
-Both run on NVIDIA's CUDA base image, under NVIDIA's terms; LichtFeld Studio's image also holds the CUDA runtime,
+All three run on NVIDIA's CUDA base image, under NVIDIA's terms; LichtFeld Studio's image also holds the CUDA runtime,
 cuRAND and nvJPEG libraries it loads.
 
 ## HTTPS to a node on another machine
@@ -129,7 +138,7 @@ and 443 reachable, for the certificate):
     }
     ```
 
-3. On **Administration → SplatMe**, the node's **Edit** (or **Add a Splat Node**): Node Address
+3. On **SplatMe → Node Settings**, the node's **Edit** (or **Add a Splat Node**): Node Address
     `https://splatnode.example.com`, **Test Connection**, **Save**.
 
 Caddy sets no limit on a request's size. Another proxy may need one lifted for the training zip, which holds the

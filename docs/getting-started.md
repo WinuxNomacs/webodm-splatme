@@ -54,12 +54,13 @@ Add any options you gave `./webodm.sh start`, such as `--port`, `--hostname`, `-
 Until this restart, SplatMe's pages fail now and then and tasks are not trained by themselves.
 
 **You should see**, after the restart: **SplatMe** in WebODM's side menu (with **Tasks** and **Settings**, and
-**Node Settings** for staff), and on WebODM 4.1.0 or later **SplatMe** under **Administration**.
+**Node Settings** for staff). WebODM 4.1.0 and later also list Node Settings as **SplatMe** under
+**Administration**, and give SplatMe's row in **Administration → Plugins** a settings button to it.
 
 ### 4. Install the Splat Node
 
-The splat node is the container that trains, on the GPU machine. Open **Administration → SplatMe** (also **SplatMe → Node
-Settings**, the only way to it before WebODM 4.1.0): with no node set yet, **Set Up a Splat Node** shows the commands, each with a **Copy** button. Choose the tab that fits:
+The splat node is the container that trains, on the GPU machine. Open **SplatMe → Node Settings**: with no node set
+yet, **Set Up a Splat Node** shows the commands, each with a **Copy** button. Choose the tab that fits:
 
 === "On WebODM's Machine"
 
@@ -74,11 +75,11 @@ Settings**, the only way to it before WebODM 4.1.0): with no node set yet, **Set
 
     ```
     WebODM found: webapp (network webodm_default)
-    The splat node 0.3.0 runs with OpenSplat 1.2.2 (git commit e33f9dd) (folder /home/you/splatnode).
+    The splat node 0.3.1 runs with OpenSplat 1.2.2 (git commit e33f9dd) (folder /home/you/splatnode).
     SplatMe in WebODM (webapp) has this node as OpenSplat: http://splat-node:3100
     ```
 
-    There is nothing to enter: **reload Administration → SplatMe**. With several WebODMs on the machine, the
+    There is nothing to enter: **reload SplatMe → Node Settings**. With several WebODMs on the machine, the
     install stops and names them: run it again with `--webodm <its webapp container>`.
 
 === "On Another Machine"
@@ -93,12 +94,12 @@ Settings**, the only way to it before WebODM 4.1.0): with no node set yet, **Set
     (`--port` for another), and prints its address and token:
 
     ```
-    On SplatMe's page in WebODM (Administration > SplatMe), press Add a Splat Node, enter these, then Test Connection:
+    In WebODM, on SplatMe > Node Settings, press Add a Splat Node, enter these, then Test Connection:
       Address: http://192.168.1.20:3100
       Token:   3f9c…
     ```
 
-    On **Administration → SplatMe**, press **Add a Splat Node**, enter them as **Node Address** and **Token**, press **Test Connection**
+    On **SplatMe → Node Settings**, press **Add a Splat Node**, enter them as **Node Address** and **Token**, press **Test Connection**
     ("The splat node answers and can train."), then **Save**. The connection is plain HTTP: let only WebODM's
     machine reach that port, or put an [HTTPS proxy](splat-node.md#https-to-a-node-on-another-machine) in front
     of it.
@@ -110,11 +111,11 @@ The node trains with [OpenSplat](https://github.com/WebODM/OpenSplat). `--traine
 second node beside the first: [Trainers](splat-node.md#trainers). On a GTX 10 series GPU the install picks the
 [legacy node](splat-node.md#older-gpus-gtx-10-series) by itself.
 
-**You should see**, on **Administration → SplatMe**, the node under its trainer's name ("OpenSplat") in a green
+**You should see**, on **SplatMe → Node Settings**, the node under its trainer's name ("OpenSplat") in a green
 box: "The splat node is ready.", its address, your GPU and its memory, the trainer and the node's version, and
 "Idle".
 
-![Administration → SplatMe, connected to the splat node](assets/screenshots/admin.png)
+![SplatMe → Node Settings, connected to the splat node](assets/screenshots/admin.png)
 
 ### 5. Train a First Task
 
@@ -148,37 +149,45 @@ so only in its log ("Plugin will not be loaded. Update WebODM."). In WebODM's fo
 then start it again with the options it was started with (`./webodm.sh start`, with `--port`, `--hostname` and
 so on). Its version is under **About**.
 
-### From 0.4.0 or Earlier to 0.5.0
+### From 0.5.0 to 0.6.0
 
-0.5.0 needs WebODM 4.0.1 or later: update WebODM first if it is 4.0.0 (above). It trains on splat node 0.2.0 or
-later; node 0.3.0 adds continuing a model the other trainer made, and LichtFeld Studio. Upgrade the node too.
+0.6.0 runs on WebODM 4.0.0 or later: WebODM needs no update, though its latest release (4.1.1, which 0.6.0 is
+tested on) is recommended. 0.6.0 trains on splat node 0.2.0 or later; node 0.3.1 lets you choose the GPU a node
+trains on when its machine has several, and runs on GTX 10 series GPUs. Upgrade the node too.
 
 1. **The plugin**, on **Administration → Plugins**:
     - If **Install Plugins** shows **Update** for SplatMe, press it.
-    - Otherwise delete SplatMe (its row's bin), then send `splatme-0.5.0.zip` from the
-      [0.5.0 release](https://github.com/WinuxNomacs/webodm-splatme/releases/tag/v0.5.0) with **Load Plugin
+    - Otherwise delete SplatMe (its row's bin), then send `splatme-0.6.0.zip` from the
+      [0.6.0 release](https://github.com/WinuxNomacs/webodm-splatme/releases/tag/v0.6.0) with **Load Plugin
       (.zip)**. WebODM refuses the zip while SplatMe is still installed, so delete it first.
 2. **Restart WebODM once**, with the options it was started with, as in a [fresh install](#3-restart-webodm-once).
-   Until then, **Update the Model** and **Continue From Step** fail: WebODM's worker still runs the old plugin.
+   Until then, WebODM's worker still runs the old plugin, and trainings and **Update the Model** may fail.
 3. **The splat node**, on its machine:
 
     ```
     curl -fsSL https://github.com/WinuxNomacs/webodm-splatme/releases/latest/download/splatnode.sh | bash -s upgrade
     ```
 
-    It downloads the newest image, restarts the node keeping its jobs, token and port, and deletes the previous
-    image. It ends with:
+    It checks first that the GPU's driver runs the new image (when the machine has `nvidia-smi`; 570 or later, 560
+    for the legacy node), then downloads the newest image, restarts the node keeping its jobs, token and port, and
+    deletes the previous image. The node is now given every GPU on its machine. A node on a GTX 10 series GPU moves
+    to the [legacy image](splat-node.md#older-gpus-gtx-10-series), as the standard one can't train there. It ends
+    with:
 
     ```
-    The splat node runs version 0.3.0 (it was 0.2.3). Its jobs and token are kept.
+    The splat node runs version 0.3.1 (it was 0.3.0). Its jobs and token are kept.
     The previous image was deleted.
     ```
 
-**You should see**, on **Administration → SplatMe**, the node you had, now named after its trainer ("OpenSplat"),
-with "The splat node is ready." and node 0.3.0. To add a LichtFeld Studio node beside it, see
-[Trainers](splat-node.md#trainers).
+**You should see**, on **SplatMe → Node Settings**, the node with "The splat node is ready." and node 0.3.1. On a
+machine with two or more GPUs, its box shows a warning until a GPU is assigned to it: see
+[Several GPUs](splat-node.md#several-gpus).
+
+An install of 0.4.0 or earlier takes the same steps; its node is then listed under its trainer's name
+("OpenSplat").
 
 ### Later Versions
 
 The same steps: WebODM when the [changelog](changelog.md) says the release needs a newer one, the plugin, a restart
-of WebODM, the splat node when the changelog says the release needs a newer one. **Test Connection** on **Administration → SplatMe** also says when the node is too old.
+of WebODM, the splat node when the changelog says the release needs a newer one. **Test Connection** on **SplatMe →
+Node Settings** also says when the node is too old.

@@ -26,11 +26,10 @@ it short; edit in place.
   - The manifest says `"experimental": true` until the user decides otherwise; licence AGPL-3.0.
   - The guide's "no tests unless asked" does not apply: the user's rules ask for tests.
 - **WebODM 4.0.0 and later, Docker installs** (Python 3.14, Django 5.2, DRF 3.18): `webodmMinVersion` is 4.0.0 and
-  Ruff targets py314. SplatMe supports WebODM 4.0.0 and later (the user, 2026-11-28; 0.5.0 said 4.0.1). `webodmMinVersion` is raised only when SplatMe's code needs a newer WebODM than 4.0.0, and stays
+  Ruff targets py314. SplatMe supports WebODM 4.0.0 and later. `webodmMinVersion` is raised only when SplatMe's code needs a newer WebODM than 4.0.0, and stays
   there until code needs more; otherwise SplatMe is taken to work on any 4.x. Development and each release are tested
   on WebODM's latest 4.x release (the dev stack's pin). A user with a problem is asked to update WebODM and SplatMe
-  to their latest releases first (the user's rule, 2026-11-28). 0.5.0's 4.0.1 came from a misreading of this rule,
-  not from its code. The native Windows app is not supported (it has no `splat-tools` and cannot build a plugin's
+  to their latest releases first. The native Windows app is not supported (it has no `splat-tools` and cannot build a plugin's
   page scripts); 3.3.2 is not supported yet.
 - **WebODM's own splat code is reused, not copied**: the export (`app/splats.py`, `prepare_export`), the
   conversion (`splat-tools`, run as `worker/tasks.py`'s `process_splats` runs it, on the `.ply` the trainer writes) and the asset (`splats.rad`,
@@ -45,6 +44,7 @@ it short; edit in place.
   Floaters, found on the whole trained model with scipy's `cKDTree`; they cut the shown model after a training
   and in Apply Edits, `training.apply`),
   `thermal.py` (DJI Thermal Analyzer's TIFFs drawn in a palette, one range for the task),
+  `meshes.py` (the 3D model's edits, applied by `meshApply.mjs` with `public/meshEdits.js` in Update the Model), `measure.py` (Measure),
   `node.py` (the splat node's API as the plugin uses it), `api.py` (the views), `plugin.py` (the mount points,
   the menu item, the scripts, the signal receivers). State is
   kept only in the plugin's global data store: an update of an uploaded plugin replaces its folder,
@@ -59,7 +59,9 @@ it short; edit in place.
   both from `node.html` and `options.html` (plain script), and `templates/editor.html` (Edit Splats, from Edit on
   a task's row: `public/Editor.jsx`, the panel, and `public/editor/viewer.js`, the 3D view, a plain ES module
   loaded through the page's import map (which versions its own modules' URLs: plugin.py's `editor_modules`) with three.js and Spark vendored in `public/vendor` (its README has their
-  versions and hashes); `public/editShapes.js`, the shapes' rule shared by both and Jest). `public/main.js` (ES5, on every page) starts
+  versions and hashes); `public/editShapes.js`, the shapes' rule shared by both and Jest; `public/meshEdits.js`, the
+  3D model's edits, worked out in `public/editor/modelWorker.js`; `measure.js`, Measure's numbers). `NodeField.jsx`
+  is the forms' Splat Node choice, `SizeField.jsx` the editor's sizes with suggestions. `public/main.js` (ES5, on every page) starts
   `public/Dashboard.jsx` on the Dashboard, which puts in the page what WebODM has no hook for:
   `NewTaskButton.jsx` (the New Task With Splats button, a link to the Tasks page's new task for the project
   WebODM's page names) and `TaskLine.jsx` (the task panel's Splats line, found by its
@@ -77,7 +79,8 @@ it short; edit in place.
   network and saves the address and token in SplatMe's settings through `manage.py` when WebODM runs on the same
   machine; test it with `SPLATNODE_DIR`, `SPLATNODE_PROJECT` and `SPLATNODE_IMAGE=splatme-node:dev` (with no
   terminal, as when piped: `setsid -w bash node/splatnode.sh ... </dev/null`), against a
-  throwaway WebODM, never the user's stacks) and `compose.yml` (running it without the script). It is not part of
+  throwaway WebODM, never the user's stacks), `compose.yml` (running it without the script) and `compose.legacy.yml`
+  (given after it, the legacy node; a test keeps its args equal to `legacy.args`). It is not part of
   the plugin's zip. The service is built to fail safely (its docstring lists how): its job state changes only in
   `Node.transition`, files are deleted outside the lock, every wait has a deadline, and a failure its worker
   can't survive exits the process for Docker to restart. Keep it so: a change to it adds a test in `node/tests`
