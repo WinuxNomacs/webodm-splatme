@@ -1,5 +1,6 @@
 # The release: the plugin's zip and the splat node's script on a GitHub release, the splat node's image on
-# ghcr.io (one per trainer: OpenSplat and LichtFeld Studio), and the documentation site on GitHub Pages.
+# ghcr.io (three images: OpenSplat, its legacy build for older GPUs, and LichtFeld Studio), and the documentation
+# site on GitHub Pages.
 # Runs only for a pushed tag v<the plugin's version> (as in splatme/manifest.json), or by hand (Actions > Release >
 # Run workflow), never for an ordinary push or a pull request. By hand it builds all three and publishes nothing,
 # unless "Push the splat node's image" or "Publish the documentation" is ticked.
@@ -36,10 +37,14 @@ jobs:
     needs: [node, publish]
     if: ${{ !cancelled() && needs.node.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
     runs-on: ubuntu-24.04
+    # It took under a minute (2026-11-28)
+    timeout-minutes: 15
     permissions:
       contents: write  # to create the release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false  # nothing pushes with git (gh release uses GH_TOKEN)
       - name: Build the zip
         run: |
           # A tag's version must be the manifest's
@@ -102,6 +107,8 @@ jobs:
             commit_arg: LFS_COMMIT
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false  # nothing pushes with git
       - name: A tag's version must be the plugin's
         if: github.ref_type == 'tag'
         run: |
@@ -123,6 +130,9 @@ jobs:
           # What goes into the image, as one hash: the image carries it, so a published version can be compared
           # (its build arguments' file too, for an image that has one)
           echo "inputs=$(cat "${{ matrix.dockerfile }}" node/splatnode.py ${{ matrix.build_args }} | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          files="${{ matrix.dockerfile }}, node/splatnode.py"
+          if [ -n "${{ matrix.build_args }}" ]; then files="$files, ${{ matrix.build_args }}"; fi
+          echo "input_files=$files" >> "$GITHUB_OUTPUT"
           # The trainer's source, at the commit the Dockerfile builds (its source offer, with this recipe)
           commit="$(sed -n 's/^ARG ${{ matrix.commit_arg }}=\([0-9a-f]\{40\}\)$/\1/p' "${{ matrix.dockerfile }}")"
           if [ -z "$commit" ]; then
@@ -145,8 +155,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # A plugin-only release leaves the node's version as it was: its image is not built again. A version's
-          # image is built once, so a change to what goes in it (its Dockerfile, node/splatnode.py) needs a new
-          # VERSION, or it would never be published: the published image's inputs must be these.
+          # image is built once, so a change to what goes in it (its Dockerfile, node/splatnode.py, its build
+          # arguments' file) needs a new VERSION, or it would never be published: the published image's inputs must
+          # be these.
           name="${{ steps.image.outputs.name }}"; version="${{ steps.image.outputs.version }}"
           # FOUND: what --format shows of a published tag, or nothing when it is not published ("not found", as
           # ghcr.io words a missing tag). A package never published (the first release of an image) may be worded
@@ -187,7 +198,7 @@ jobs:
             if [ -z "$inputs" ]; then
               echo "::notice::The splat node $version was published before images carried their inputs: not compared."
             elif [ "$inputs" != "${{ steps.image.outputs.inputs }}" ]; then
-              echo "::error::${{ matrix.dockerfile }} or node/splatnode.py changed since the splat node $version was published: raise VERSION in node/splatnode.py."
+              echo "::error::The image's inputs (${{ steps.image.outputs.input_files }}) changed since the splat node $version was published: raise VERSION in node/splatnode.py."
               exit 1
             fi
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -240,49 +251,89 @@ jobs:
     needs: node
     if: github.ref_type == 'tag' || inputs.publish_image
     runs-on: ubuntu-24.04
+    # It took under a minute (2026-11-28)
+    timeout-minutes: 15
     permissions:
       packages: write  # to tag the images
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false  # nothing pushes with git
+      - name: The node's version
+        id: node
+        run: |
+          version="$(python3 -c 'import re; print(re.search(r"^VERSION = \"(.+)\"", open("node/splatnode.py").read(), re.M).group(1))')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Log in to ghcr.io
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - name: Give this run's images their version and latest
+      - name: The images this run built
+        id: built
         run: |
-          version="$(python3 -c 'import re; print(re.search(r"^VERSION = \"(.+)\"", open("node/splatnode.py").read(), re.M).group(1))')"
+          # An image this run built has its run-<run id> tag; one already published was skipped, and keeps its tags.
+          # Only "not found" (as ghcr.io words a missing tag) means not built: any other error (ghcr.io not
+          # answering) ends the job
+          built=""
           for image in splatme-node splatme-node-legacy splatme-node-lichtfeld; do
             name="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$image"
-            # An image this run built (one already published was skipped, and keeps its tags)
-            docker buildx imagetools inspect "$name:run-$GITHUB_RUN_ID" >/dev/null 2>&1 || continue
-            docker buildx imagetools create -t "$name:$version" "$name:run-$GITHUB_RUN_ID"
-            echo "### \`$name:$version\`" >> "$GITHUB_STEP_SUMMARY"
-            # latest moves only forward
-            current="$(docker buildx imagetools inspect "$name:latest" --format '{{index .Image.Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null || true)"
-            if [ -z "$current" ] || [ "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n 1)" = "$version" ]; then
-              docker buildx imagetools create -t "$name:latest" "$name:run-$GITHUB_RUN_ID"
-              echo "and \`latest\`" >> "$GITHUB_STEP_SUMMARY"
+            if out="$(docker buildx imagetools inspect "$name:run-$GITHUB_RUN_ID" 2>&1)"; then
+              built="$built $image"
+            elif ! printf '%s' "$out" | grep -q ': not found$'; then
+              echo "::error::ghcr.io did not say whether this run built $name: $out"
+              exit 1
             fi
           done
+          echo "images=${built# }" >> "$GITHUB_OUTPUT"
       - name: The images can be pulled without a login
+        env:
+          BUILT: ${{ steps.built.outputs.images }}
+          VERSION: ${{ steps.node.outputs.version }}
         run: |
-          # A package's first publication is private on ghcr.io: an administrator's install would then fail. Checked
-          # before the plugin's release is made: set it public (the package's settings) and run the release again
+          # Before any image gets its version or latest, and before the plugin's release is made: a new package may
+          # start private on ghcr.io (0.5.0's run 46099629137 created splatme-node-lichtfeld public), and an
+          # administrator's install would then fail. An image this run built is checked under this run's tag (the
+          # same package as its version), one skipped under its version
           docker logout ghcr.io
-          version="$(python3 -c 'import re; print(re.search(r"^VERSION = \"(.+)\"", open("node/splatnode.py").read(), re.M).group(1))')"
           for image in splatme-node splatme-node-legacy splatme-node-lichtfeld; do
             name="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$image"
-            if ! out="$(docker buildx imagetools inspect "$name:$version" 2>&1)"; then
-              echo "::error::$name:$version can't be pulled without a login (a private package?): $out"
+            tag="$VERSION"
+            case " $BUILT " in *" $image "*) tag="run-$GITHUB_RUN_ID" ;; esac
+            if ! out="$(docker buildx imagetools inspect "$name:$tag" 2>&1)"; then
+              echo "::error::$name:$tag can't be pulled without a login (a private package?): set the package public (its settings on GitHub), then re-run the failed jobs. $out"
               exit 1
+            fi
+          done
+      - name: Log in to ghcr.io again
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Give this run's images their version and latest
+        env:
+          BUILT: ${{ steps.built.outputs.images }}
+          VERSION: ${{ steps.node.outputs.version }}
+        run: |
+          for image in $BUILT; do
+            name="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$image"
+            docker buildx imagetools create -t "$name:$VERSION" "$name:run-$GITHUB_RUN_ID"
+            echo "### \`$name:$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
+            # latest moves only forward
+            current="$(docker buildx imagetools inspect "$name:latest" --format '{{index .Image.Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null || true)"
+            if [ -z "$current" ] || [ "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -n 1)" = "$VERSION" ]; then
+              docker buildx imagetools create -t "$name:latest" "$name:run-$GITHUB_RUN_ID"
+              echo "and \`latest\`" >> "$GITHUB_STEP_SUMMARY"
             fi
           done
 
   docs:
     name: The documentation site
     runs-on: ubuntu-24.04
+    # It took 2 minutes (2026-11-28)
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false  # nothing pushes with git
       - name: Build the site
         run: |
           # The runner's own Python (3.12); Zensical and what it pulls in, as locked with hashes
@@ -302,6 +353,8 @@ jobs:
     # image's publish, on a run by hand that pushes no image)
     if: ${{ !cancelled() && needs.docs.result == 'success' && needs.plugin.result == 'success' && (github.ref_type == 'tag' || inputs.publish_docs) }}
     runs-on: ubuntu-24.04
+    # It took under a minute (2026-11-28)
+    timeout-minutes: 15
     permissions:
       pages: write     # to deploy to Pages
       id-token: write  # to verify the deployment's origin

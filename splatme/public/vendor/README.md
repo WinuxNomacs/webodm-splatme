@@ -1,6 +1,6 @@
 # Vendored libraries
 
-The Edit Splats page's 3D view (`../editor/viewer.js`, and `../editor/modelView.js` for the textured model) loads these through the page's import map
+The Edit Splats page's 3D view (`../editor/viewer.js`, for the splats and the textured model) loads these through the page's import map
 (`templates/editor.html`). They are files, not an `npm install` on the server, and they are not built by webpack.
 Each comes unchanged from its npm package, checked against the registry's integrity hash, except that Spark's
 last line (`//# sourceMappingURL=spark.module.min.js.map`, a map not vendored) is removed. Vet them again before
