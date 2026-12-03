@@ -86,10 +86,18 @@ def can_train(request, task):
     return request.user.has_perm("change_project", task.project)
 
 
-def node_state(info):
-    """What any user may know of the node: not the id of the job it runs."""
+def node_state(info, admin=False, assigned=None):
+    """What a user may know of the node: not the id of the job it runs, and its GPUs' UUIDs only for an administrator.
+    Each GPU says whether it is the one assigned to the node (assigned: its UUID)."""
+    def shown(gpu):
+        if not isinstance(gpu, dict):
+            return None
+        gpu = {**gpu, "assigned": bool(assigned) and gpu.get("uuid") == assigned}
+        return gpu if admin else {k: v for k, v in gpu.items() if k != "uuid"}
+
     return {
-        "version": info.get("version"), "trainer": info.get("trainer"), "gpu": info.get("gpu"), "gpus": info.get("gpus") or [],
+        "version": info.get("version"), "trainer": info.get("trainer"), "gpu": shown(info.get("gpu")),
+        "gpus": [shown(g) for g in info.get("gpus") or []],
         "busy": bool(info.get("running")), "queued": info.get("queued", 0), "update": update_note(info.get("version")),
     }  # fmt: skip
 
@@ -612,7 +620,7 @@ def tried_node(url, token):
     out = {"url": url, "node": None, "error": None}
     try:
         info = Node(url, token).check()
-        out.update(node=node_state(info), trainer_kind=training.node_kind(info))
+        out.update(node=node_state(info, admin=True), trainer_kind=training.node_kind(info))
     except NodeError as e:
         out["error"] = str(e)
     return out
@@ -629,13 +637,16 @@ class Nodes(APIView):
         admin = request.user.is_superuser
         out = []
         for entry, info, error in training.check_nodes():
-            item = {"id": entry["id"], "name": entry["name"], "node": None if info is None else node_state(info),
+            item = {"id": entry["id"], "name": entry["name"],
+                    "node": None if info is None else node_state(info, admin, entry.get("gpu")),
                     "trainer_kind": None if info is None else training.node_kind(info),
                     "error": None if error is None else (error if admin else UNAVAILABLE),
-                    # The GPU given to it (its UUID), and whether it has several GPUs and none is given
-                    "gpu": entry.get("gpu"), "gpus_unassigned": len(training.node_gpus(info)) > 1 and not entry.get("gpu")}
-            if admin:
-                item.update(url=entry["url"], token_set=bool(entry["token"]), named=entry.get("named") is not False)
+                    # Whether it has several GPUs and none is given, or the one given is not there now
+                    "gpus_unassigned": len(training.node_gpus(info)) > 1 and not entry.get("gpu"),
+                    "gpu_missing": training.gpu_gone(entry, info)}
+            if admin:  # the GPU given to it (its UUID)
+                item.update(url=entry["url"], token_set=bool(entry["token"]), named=entry.get("named") is not False,
+                            gpu=entry.get("gpu"))
             out.append(item)
         return {"admin": admin, "nodes": out}
 
@@ -676,13 +687,12 @@ class OneNode(APIView):
             name, url, token = node_fields(request)
             if request.data.get("save") in (False, "false", "0"):
                 return Response({"tried": tried_node(url, entry["token"] if token is None else token)})
+            gpu, info = None, None
             if "gpu" in request.data:
                 gpu = str(request.data.get("gpu") or "").strip()
                 # A GPU given is checked against the node at the address and token saved with it
                 info = Node(url, entry["token"] if token is None else token).check() if gpu else {}
-                training.set_node_gpu(node_id, gpu, info)
-            training.rename_node(node_id, name)
-            training.set_node(url, token, node_id)
+            training.edit_node(node_id, name, url, token, gpu, info)
         except (training.TrainingError, NodeError) as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response({**Nodes().describe(request), "saved": node_id})
@@ -703,7 +713,8 @@ class NodeSettings(APIView):
     def describe(self, request, node):
         out = {"admin": request.user.is_superuser, "node": None, "error": None}
         try:
-            out["node"] = node_state(node.check())
+            entry = training.find_node(node.id) if getattr(node, "id", None) else None  # not one only tried
+            out["node"] = node_state(node.check(), request.user.is_superuser, (entry or {}).get("gpu"))
         except NodeError as e:
             out["error"] = str(e) if request.user.is_superuser else UNAVAILABLE
         if request.user.is_superuser:  # its address is an administrator's to know, as in GET nodes
