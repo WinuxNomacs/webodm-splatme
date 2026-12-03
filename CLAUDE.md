@@ -131,12 +131,12 @@ it short; edit in place.
 
 ## Dev environment
 
-- `ignored/WebODM` is a checkout of https://github.com/WebODM/WebODM (ignored by git) at tag `v4.1.0`, the commit
+- `ignored/WebODM` is a checkout of https://github.com/WebODM/WebODM (ignored by git) at tag `v4.1.1`, the commit
   the pinned image was built from. The dev server runs that checkout, so a branch checked out there (a PR to
   WebODM) is live. `ignored/WebODM-3.3.2` is the same at `v3.3.2` (for reference; nothing runs it),
   `ignored/WebODM-Docs` is https://github.com/WebODM/Docs and `ignored/WebODM-Plugins`
   https://github.com/WebODM/WebODM-Plugins (the directory, its guidance and other plugins' source).
-- `dev/webodm.sh up | down | logs [service] | ps` runs WebODM 4.1.0 in dev mode with `splatme/` mounted as
+- `dev/webodm.sh up | down | logs [service] | ps` runs WebODM 4.1.1 in dev mode with `splatme/` mounted as
   `/webodm/coreplugins/splatme`, on http://localhost:8008, containers `sm-webapp`, `sm-worker`, `sm-db`,
   `sm-broker`, `sm-node-odx-1`, project and volumes `webodm-splatme`, so it runs beside other WebODMs. The images
   are pinned by digest in `dev/webodm.sh`. The processing node uses the GPU when the machine has one Docker can

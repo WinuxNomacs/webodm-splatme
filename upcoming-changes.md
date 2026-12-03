@@ -974,6 +974,15 @@ release workflow by hand once before the tag, so the legacy image is built on a 
   private package, `persist-credentials`, job timeouts, the header comment, `requirements-dev.txt`'s 4.0.1, the
   vendor README's `modelView.js`.
 
+**Found while moving to WebODM 4.1.1 (E)**
+- **AG (high, checked)**: WebODM 4.1.1's 3D view streams a task's GLB as `model.nxt`, built once into the task's
+  assets cache; SplatMe's Update the Model removed WebODM's smaller cached GLBs but not it, so the 3D view kept
+  the model from before. `meshes.drop_cached_models` removes it too (`Task.get_nxt_path`, 4.1.1 and later). Checked
+  live on 4.1.1 on a copy of the check task: built, removed by Update the Model, built again from the new GLB. A
+  build under way while Update the Model runs could still write the old one (WebODM's lock; not handled).
+- Found by the node's fixes (AA's samples): this machine's driver (615.83, WSL) heads `nvidia-smi` with "CUDA UMD
+  Version", not "CUDA Version", so `splatnode.sh`'s driver check read nothing and passed every image; it reads both.
+
 **Documentation** (corrections, then removals): the legacy image in Licences and Source; `install.md`'s node
 versions; the Circle drawn from its middle; `editing.png` without Clone Patch; nodes sharing a GPU (several GPUs);
 the GPU line only with two or more; "before downloading" only with `nvidia-smi`; a second node added by itself on

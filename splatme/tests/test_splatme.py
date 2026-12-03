@@ -554,6 +554,10 @@ class TestSplatMe(BootTestCase):
         cached = os.path.join(cache, "odm_textured_model_geo-2.glb")
         with open(cached, "wb") as f:
             f.write(b"an old smaller copy")
+        # WebODM 4.1.1's streamed copy of the model for its 3D view (model.nxt), made from the old GLB too
+        nxt = os.path.join(cache, "model.nxt")
+        with open(nxt, "wb") as f:
+            f.write(b"an old streamed copy")
         box = {"op": "delete", "type": "box", "keep": False, "center": [1.5, 1.5, 0], "size": [1, 1, 1], "turn": 0}
         self.assertEqual(self.model_edits(task, [box, {"type": "floating", "size": 5}]).status_code, 200)
 
@@ -571,6 +575,7 @@ class TestSplatMe(BootTestCase):
         with open(os.path.join(meshes.model_dir(task), meshes.GLB), "rb") as f:
             self.assertEqual(f.read(), original_glb)
         self.assertFalse(os.path.exists(cached))
+        self.assertFalse(os.path.exists(nxt))
         with open(os.path.join(folder, meshes.MTL)) as f:
             self.assertIn("newmtl material0001", f.read())
 
