@@ -1793,3 +1793,126 @@ echo '{"version": "0.3.1", "trainer": "OpenSplat 1.2.2"}'
         said, _ = self.install(caps="8.6\n8.9", gpus="0, 8.6, NVIDIA GeForce RTX 3060\\n1, 8.9, NVIDIA GeForce RTX 4070\\n")
         self.assertNotIn("does not train on", said)
 
+    def test_a_real_reading_of_the_gpus_names_the_one_this_node_does_not_train_on(self):
+        gtx = "1, 6.1, NVIDIA GeForce GTX 1080\\n"
+        said, _ = self.install(caps="12.0\n6.1", gpus=fixture("nvidia-smi-index-compute-cap-name.txt").decode() + gtx)
+        self.assertIn("This node does not train on GPU 1 (NVIDIA GeForce GTX 1080): the legacy node does.", said)
+        self.assertNotIn("RTX 5060", said)
+
+    def test_gpus_another_installed_node_trains_on_are_not_proposed_again(self):
+        gpus = "0, 6.1, NVIDIA GeForce GTX 1080\\n1, 8.6, NVIDIA GeForce RTX 3060\\n"
+        other = os.path.join(self.tmp, "splatnode-legacy")
+        os.makedirs(other)
+        with open(os.path.join(other, ".env"), "w") as f:
+            f.write("SPLATNODE_IMAGE=ghcr.io/winuxnomacs/splatme-node-legacy:latest\nSPLATNODE_TRAINER_KIND=opensplat-legacy\n"
+                    "SPLATNODE_PORT=3150\n")
+        said, _ = self.install(caps="6.1\n8.6", gpus=gpus)
+        self.assertNotIn("does not train on", said)
+        shutil.rmtree(self.env["SPLATNODE_DIR"])
+        with open(os.path.join(other, ".env"), "w") as f:  # a node of another trainer does not train on them
+            f.write("SPLATNODE_IMAGE=ghcr.io/winuxnomacs/splatme-node-lichtfeld:latest\nSPLATNODE_TRAINER_KIND=lichtfeld\n"
+                    "SPLATNODE_PORT=3150\n")
+        said, _ = self.install(caps="6.1\n8.6", gpus=gpus)
+        self.assertIn("This node does not train on GPU 0 (NVIDIA GeForce GTX 1080): the legacy node does.", said)
+
+
+class TestTheScriptReadsTheRealNvidiaSmi(unittest.TestCase):
+    """splatnode.sh's readings of nvidia-smi against its real answers (nvidia-smi-*.txt, captured on an RTX 5060
+    Laptop GPU, driver 615.83 under WSL, 2026-12-02): a stand-in prints them for the queries the script runs, the
+    header's CUDA version set by FAKE_HOST_CUDA."""
+
+    SCRIPT, DOCKER = TestInstallPicksTheImageForTheGpu.SCRIPT, TestInstallPicksTheImageForTheGpu.DOCKER
+    NVIDIA_SMI = """#!/bin/sh
+echo "nvidia-smi $*" >> "$FAKE_LOG"
+case "$*" in
+    "--query-gpu=compute_cap --format=csv,noheader") cat "$SAMPLES/nvidia-smi-compute-cap.txt" ;;
+    "--query-gpu=index,compute_cap,name --format=csv,noheader") cat "$SAMPLES/nvidia-smi-index-compute-cap-name.txt" ;;
+    "") sed "s/CUDA UMD Version: 13.4/CUDA UMD Version: ${FAKE_HOST_CUDA:-13.4}/" "$SAMPLES/nvidia-smi.txt" ;;
+    *) echo "nvidia-smi: not a query the samples hold: $*" >&2; exit 9 ;;
+esac
+"""
+
+    def setUp(self):
+        TestInstallPicksTheImageForTheGpu.setUp(self)
+        self.env["SAMPLES"] = os.path.dirname(os.path.abspath(__file__))
+
+    def install(self, *args, **extra):
+        env = dict(self.env, **extra)
+        done = subprocess.run(["bash", self.SCRIPT, "install", "--standalone", *args], check=False, env=env,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        with open(self.log) as f:
+            calls = f.read().splitlines()
+        self.assertFalse(os.path.exists(self.env["SPLATNODE_DIR"]))
+        self.assertFalse([c for c in calls if "not a query" in c])
+        return done.returncode, done.stdout + done.stderr, calls
+
+    def test_the_drivers_cuda_is_read_from_the_real_header(self):
+        self.assertIn("CUDA UMD Version: 13.4", fixture("nvidia-smi.txt").decode())
+        code, said, calls = self.install(FAKE_HOST_CUDA="12.7")
+        self.assertNotEqual(code, 0)
+        self.assertIn("runs CUDA up to 12.7, and the node's image needs CUDA 12.8", said)
+        self.assertFalse(any(c.startswith(("pull ", "run ")) for c in calls), calls)
+        _, said, calls = self.install()  # the driver as it is runs the image
+        self.assertNotIn("CUDA up to", said)
+        self.assertIn("pull ghcr.io/winuxnomacs/splatme-node:latest", calls)
+
+    def test_the_gpus_compute_capability_is_read_from_the_real_answer(self):
+        code, said, _ = self.install("--trainer", "opensplat-legacy")
+        self.assertNotEqual(code, 0)
+        self.assertIn("this one (compute capability 12.0) needs --trainer opensplat", said)
+
+
+class TestAFailedUpgradeIsFinishedByTheNext(unittest.TestCase):
+    """An upgrade whose new image does not start (compose up fails, .env already naming it) says so and how to retry,
+    and the next upgrade, once the node starts, still deletes the image the node ran before. The stand-ins as above;
+    docker gives each image an ID made from its name, and compose up succeeds once FAKE_UP_OK exists."""
+
+    SCRIPT, NVIDIA_SMI = TestInstallPicksTheImageForTheGpu.SCRIPT, TestInstallPicksTheImageForTheGpu.NVIDIA_SMI
+    DOCKER = TestInstallPicksTheImageForTheGpu.DOCKER.replace('case "$*" in\n', """case "$*" in
+    "compose "*" up -d") [ -f "$FAKE_UP_OK" ] && exit 0; echo "Error response from daemon: no such device" >&2; exit 1 ;;
+    "compose "*" pull") exit 0 ;;
+    "image inspect -f {{.Id}} "*) for a; do last="$a"; done; echo "id-${last##*/}"; exit 0 ;;
+""", 1)
+    CURL = TestInstallOnSeveralGpus.CURL
+
+    def setUp(self):
+        TestInstallPicksTheImageForTheGpu.setUp(self)
+        path = os.path.join(self.tmp, "bin", "curl")
+        with open(path, "w") as f:
+            f.write(self.CURL)
+        os.chmod(path, 0o755)
+        self.up_ok = os.path.join(self.tmp, "up-ok")
+        folder = self.env["SPLATNODE_DIR"]
+        os.makedirs(folder)
+        with open(os.path.join(folder, "compose.yml"), "w") as f:
+            f.write("services: {}\n")
+        with open(os.path.join(folder, ".env"), "w") as f:
+            f.write("SPLATNODE_IMAGE=ghcr.io/winuxnomacs/splatme-node:latest\nSPLATNODE_TRAINER_KIND=opensplat\n"
+                    "SPLATNODE_TOKEN=t\nSPLATNODE_PORT=1\n")
+
+    def upgrade(self):
+        env = dict(self.env, FAKE_HOST_CAP="6.1", FAKE_CONTAINER_CAP="", FAKE_UP_OK=self.up_ok)
+        done = subprocess.run(["bash", self.SCRIPT, "upgrade"], check=False, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=60)
+        with open(self.log) as f:
+            calls = f.read().splitlines()
+        with open(os.path.join(self.env["SPLATNODE_DIR"], ".env")) as f:
+            written = dict(line.split("=", 1) for line in f.read().splitlines() if "=" in line and not line.startswith("#"))
+        return done.returncode, done.stdout + done.stderr, calls, written
+
+    def test_a_move_whose_new_image_does_not_start_is_finished_by_the_next_upgrade(self):
+        code, said, calls, written = self.upgrade()  # a GTX 10 on the standard image: it moves to the legacy one
+        self.assertNotEqual(code, 0)
+        self.assertIn("The node's new image ghcr.io/winuxnomacs/splatme-node-legacy:latest did not start", said)
+        self.assertIn("upgrade again", said)
+        self.assertNotIn("connect", said)
+        self.assertEqual(written["SPLATNODE_IMAGE"], "ghcr.io/winuxnomacs/splatme-node-legacy:latest")
+        self.assertFalse(any(c.startswith("image rm ") for c in calls), calls)
+        open(self.up_ok, "w").close()
+        code, said, calls, written = self.upgrade()
+        self.assertEqual(code, 0, said)
+        self.assertIn("image rm id-splatme-node:latest", calls)
+        self.assertNotIn("image rm id-splatme-node-legacy:latest", calls)
+        self.assertNotIn("SPLATNODE_PREVIOUS_IMAGE", written)
+        self.assertEqual((written["SPLATNODE_IMAGE"], written["SPLATNODE_TOKEN"]), ("ghcr.io/winuxnomacs/splatme-node-legacy:latest", "t"))
+

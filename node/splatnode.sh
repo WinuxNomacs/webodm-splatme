@@ -17,7 +17,8 @@
 #   address and token are printed to enter on SplatMe's page in WebODM's Administration.
 #   A failed install is undone, so it can be run again.
 # upgrade: pulls the newest image, writes the compose file again and restarts the node, then deletes the previous
-#   image; its jobs, token and port stay. An OpenSplat node whose GPU needs the other OpenSplat image (a GTX 10 on
+#   image (when the new one does not start, the next upgrade that starts it deletes it); its jobs, token and port
+#   stay. An OpenSplat node whose GPU needs the other OpenSplat image (a GTX 10 on
 #   the standard one, installed before the legacy node) moves to it. While the node trains it asks first (the restart fails that training);
 #   with no terminal to ask on it stops, unless --force.
 # status: whether the node runs and answers, and what to do when its image does not run on this GPU.
@@ -183,11 +184,12 @@ image_cuda() {
 }
 
 # Refuses, before anything is downloaded, an image whose CUDA this machine's driver is too old for: nvidia-smi's header
-# says the highest CUDA version the driver runs. Docker Desktop starts such a container anyway (it fails at training)
+# says the highest CUDA version the driver runs ("CUDA Version: 13.0", or "CUDA UMD Version: 13.4" from the driver in
+# node/tests/nvidia-smi.txt). Docker Desktop starts such a container anyway (it fails at training)
 check_driver() {
     local have need
     command -v nvidia-smi >/dev/null || return 0
-    have="$(nvidia-smi 2>/dev/null | sed -n 's/.*CUDA Version: *\([0-9][0-9.]*\).*/\1/p' | head -n 1 || true)"
+    have="$(nvidia-smi 2>/dev/null | sed -n 's/.*CUDA \(UMD \)*Version: *\([0-9][0-9.]*\).*/\2/p' | head -n 1 || true)"
     [ -n "$have" ] || return 0
     need="$(image_cuda "$IMAGE" "$TRAINER")"
     if version_below "$have" "$need"; then
@@ -330,9 +332,10 @@ undo_install() {
 }
 
 write_files() {
-    local network="$1" port="$2" token="$3" bind keep stall
+    local network="$1" port="$2" token="$3" bind keep stall previous
     keep="$(env_value SPLATNODE_KEEP_HOURS)"
     stall="$(env_value SPLATNODE_STALL_MINUTES)"
+    previous="${PREVIOUS_IMAGE-$(env_value SPLATNODE_PREVIOUS_IMAGE)}"
     mkdir -p "$DIR"
     # On WebODM's network: this machine only. Otherwise every address, or what .env says (127.0.0.1: behind a proxy)
     if [ -n "$network" ]; then bind="127.0.0.1:"; else bind="$(env_value SPLATNODE_BIND)"; fi
@@ -351,6 +354,9 @@ SPLATNODE_KEEP_HOURS=${keep:-48}
 SPLATNODE_STALL_MINUTES=$stall
 SPLATNODE_WEBODM_NETWORK=$network
 EOF
+    # The image (its ID) an upgrade replaced and deletes once the node runs on the new one: kept here while the new one
+    # has not started, so that the next upgrade still deletes it
+    [ -z "$previous" ] || printf 'SPLATNODE_PREVIOUS_IMAGE=%s\n' "$previous" >> "$DIR/.env"
     umask 022
     {
         # The service is named as the node's alias: Compose gives every network a service joins its name as an
@@ -624,9 +630,16 @@ cmd_install() {
 # install, on a machine of mixed GPUs: the GPUs this node's image does not run on that the other OpenSplat image does,
 # and how to train on them too (a node of their own beside this one)
 other_gpus() {
-    local want index cap name found=""
+    local want index cap name found="" other kind
     case "$TRAINER" in opensplat-legacy) want=opensplat ;; *) want=opensplat-legacy ;; esac
     command -v nvidia-smi >/dev/null || return 0
+    # Another node installed here (as free_port finds them) with that trainer already trains on them (one installed
+    # before trainers could be chosen runs OpenSplat)
+    for other in "$HOME"/splatnode "$HOME"/splatnode-*; do
+        [ -f "$other/.env" ] && [ "$other" != "$DIR" ] || continue
+        kind="$(sed -n 's/^SPLATNODE_TRAINER_KIND=//p' "$other/.env" | head -n 1)"
+        [ "${kind:-opensplat}" != "$want" ] || return 0
+    done
     while IFS=, read -r index cap name; do
         cap="$(printf '%s' "$cap" | tr -d ' \r')"
         printf '%s' "$cap" | grep -Eq '^[0-9]+\.[0-9]+$' || continue
@@ -693,7 +706,9 @@ cmd_upgrade() {
     before="$(node_version)"
     IMAGE="$(env_value SPLATNODE_IMAGE)"
     TRAINER="$(installed_trainer)"
-    old="$(image_id "$IMAGE")"
+    # The image to delete afterwards: the node's, or the one an earlier upgrade replaced whose new image did not start
+    old="$(env_value SPLATNODE_PREVIOUS_IMAGE)"
+    [ -n "$old" ] || old="$(image_id "$IMAGE")"
     if local_image; then
         say "Using the local image $IMAGE"
     else
@@ -702,14 +717,24 @@ cmd_upgrade() {
         if [ "$IMAGE" = "$(env_value SPLATNODE_IMAGE)" ]; then compose pull || fail "Could not download $IMAGE."
         else docker pull "$IMAGE" || fail "Could not download $IMAGE."; fi
     fi
-    # This script's compose file, with the node's settings as they are
-    write_files "$(env_value SPLATNODE_WEBODM_NETWORK)" "$(env_value SPLATNODE_PORT)" "$(env_value SPLATNODE_TOKEN)"
-    compose up -d || fail "The node did not start. If WebODM was reinstalled, run: $(run_again connect)"
+    # This script's compose file, with the node's settings as they are (and the image to delete, until the node runs)
+    local network
+    network="$(env_value SPLATNODE_WEBODM_NETWORK)"
+    PREVIOUS_IMAGE="$old"
+    write_files "$network" "$(env_value SPLATNODE_PORT)" "$(env_value SPLATNODE_TOKEN)"
+    if ! compose up -d; then
+        if [ -n "$network" ] && ! docker network inspect "$network" >/dev/null 2>&1; then
+            fail "The node's new image $IMAGE did not start: WebODM's network $network is gone (WebODM reinstalled?). Run $(run_again connect), then $(run_again upgrade) again."
+        fi
+        fail "The node's new image $IMAGE did not start (Docker's error is above). Once that is fixed, run $(run_again upgrade) again: it starts the node and deletes the previous image."
+    fi
     wait_healthy "$(env_value SPLATNODE_PORT)"
     say "The splat node runs version $(node_version) (it was ${before:-not answering}). Its jobs and token are kept."
     if [ -n "$old" ] && [ "$old" != "$(image_id "$IMAGE")" ]; then
         if docker image rm "$old" >/dev/null 2>&1; then say "The previous image was deleted."; else say "The previous image is still used (by a container or another tag): kept."; fi
     fi
+    PREVIOUS_IMAGE=""
+    write_files "$network" "$(env_value SPLATNODE_PORT)" "$(env_value SPLATNODE_TOKEN)"
 }
 
 # status: what to do when the node's image does not run on this GPU (an install from before the legacy node, or a GPU
