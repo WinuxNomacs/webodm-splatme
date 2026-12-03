@@ -1436,7 +1436,8 @@ class TestSplatMe(BootTestCase):
     def test_an_older_node_is_told_what_it_lacks_and_only_administrators_get_node_addresses(self):
         self.assertIn("lacks Grow Until and datasets over 2 GB; continuing another trainer's model", node_module.update_note("0.2.2"))
         self.assertNotIn("Grow Until", node_module.update_note("0.2.3"))
-        self.assertIsNone(node_module.update_note("0.3.0"))
+        self.assertIn("lacks choosing its GPU on a machine with several: update it to 0.3.1", node_module.update_note("0.3.0"))
+        self.assertIsNone(node_module.update_note("0.3.1"))
         self.assertNotIn("url", self.client.get(f"{API}/node").data)
         admin = APIClient()
         admin.login(username="testsuperuser", password="test1234")
@@ -1527,7 +1528,7 @@ class TestSplatMe(BootTestCase):
         self.second_node()
         data = self.client.get(f"{API}/nodes").data
         self.assertFalse(data["admin"])
-        self.assertEqual([sorted(n) for n in data["nodes"]], [["error", "gpu", "gpus_unassigned", "id", "name", "node", "trainer_kind"]] * 2)
+        self.assertEqual([sorted(n) for n in data["nodes"]], [["error", "gpu_missing", "gpus_unassigned", "id", "name", "node", "trainer_kind"]] * 2)
         admin = APIClient()
         admin.login(username="testsuperuser", password="test1234")
         data = admin.get(f"{API}/nodes").data
@@ -1544,10 +1545,10 @@ class TestSplatMe(BootTestCase):
 
     def test_a_node_with_several_gpus_is_unassigned_until_one_is_given_and_its_trainings_use_it(self):
         self.node.gpus = [GPU_GTX, GPU_RTX, GPU_A4000]
-        listed = self.client.get(f"{API}/nodes").data["nodes"][0]
+        admin = self.admin()
+        listed = admin.get(f"{API}/nodes").data["nodes"][0]
         self.assertEqual((listed["gpu"], listed["gpus_unassigned"]), (None, True))
         self.assertEqual([g["uuid"] for g in listed["node"]["gpus"]], [GPU_GTX["uuid"], GPU_RTX["uuid"], GPU_A4000["uuid"]])
-        admin = self.admin()
         for refused in (GPU_GTX["uuid"], "GPU-dddddddd-0000-0000-0000-000000000000"):  # its image can't; not there
             res = self.give_gpu(admin, refused)
             self.assertEqual(res.status_code, 400, refused)
@@ -1556,6 +1557,11 @@ class TestSplatMe(BootTestCase):
         res = self.give_gpu(admin, GPU_A4000["uuid"])
         listed = res.data["nodes"][0]
         self.assertEqual((listed["gpu"], listed["gpus_unassigned"]), (GPU_A4000["uuid"], False))
+        # A user sees which GPU is assigned, not the GPUs' UUIDs
+        listed = self.client.get(f"{API}/nodes").data["nodes"][0]
+        self.assertEqual([g["assigned"] for g in listed["node"]["gpus"]], [False, False, True])
+        self.assertFalse(any("uuid" in g for g in listed["node"]["gpus"] + [listed["node"]["gpu"]]))
+        self.assertNotIn("uuid", self.client.get(f"{API}/node").data["node"]["gpu"])
         task = make_task(self.user)
         self.assertEqual(self.train(task, steps=10).status_code, 200)
         self.assertEqual(self.node.jobs["job1"]["gpu"], GPU_A4000["uuid"])
@@ -1566,26 +1572,53 @@ class TestSplatMe(BootTestCase):
         self.assertEqual(self.train(task, steps=10).status_code, 200)
         self.assertIsNone(self.node.jobs["job2"]["gpu"])
 
-    def test_a_gpu_that_is_gone_sets_the_node_back_to_automatic(self):
+    def test_a_node_form_refused_saves_none_of_it(self):
         self.node.gpus = [GPU_RTX, GPU_A4000]
-        self.give_gpu(self.admin(), GPU_A4000["uuid"])
+        self.second_node()
+        admin = self.admin()
+        res = admin.post(f"{API}/nodes/default", {"name": "LichtFeld", "url": self.node.url, "token": "", "gpu": GPU_A4000["uuid"]}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("already named LichtFeld", res.data["error"])
+        self.assertNotIn("gpu", training.find_node())
+        # Nor the name when the address is refused (a training under way)
+        self.node.script = [("running", {"progress": 50, "step": 5})]
+        task = make_task(self.user)
+        started = []
+        with mock.patch.object(training, "run_function_async", side_effect=lambda f, *a: started.append(a)):
+            self.assertEqual(self.train(task, steps=10).status_code, 200)
+            training.run(*started[0][1:])
+            res = admin.post(f"{API}/nodes/default", {"name": "Moved", "url": "http://elsewhere:3100", "token": ""}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertNotEqual(training.find_node()["name"], "Moved")
+
+    def test_a_gpu_that_is_gone_trains_on_automatic_and_stays_assigned_with_a_warning(self):
+        self.node.gpus = [GPU_RTX, GPU_A4000]
+        admin = self.admin()
+        self.give_gpu(admin, GPU_A4000["uuid"])
         self.node.gpus = [GPU_RTX, dict(GPU_A4000, uuid="GPU-eeeeeeee-0000-0000-0000-000000000000")]  # replaced
         task = make_task(self.user)
         self.assertEqual(self.train(task, steps=10).status_code, 200)
         self.assertIsNone(self.node.jobs["job1"]["gpu"])
-        self.assertNotIn("gpu", training.find_node())
-        listed = self.client.get(f"{API}/nodes").data["nodes"][0]
-        self.assertEqual((listed["gpu"], listed["gpus_unassigned"]), (None, True))
-
-    def test_the_nodes_list_forgets_a_gpu_that_is_gone_and_keeps_one_it_cannot_see(self):
+        self.assertEqual(training.find_node()["gpu"], GPU_A4000["uuid"])
+        listed = admin.get(f"{API}/nodes").data["nodes"][0]
+        self.assertEqual((listed["gpu"], listed["gpus_unassigned"], listed["gpu_missing"]), (GPU_A4000["uuid"], False, True))
+        # Back (a GPU that fell off the bus, after a reboot): its trainings use it again
         self.node.gpus = [GPU_RTX, GPU_A4000]
-        self.give_gpu(self.admin(), GPU_A4000["uuid"])
-        self.node.gpus = []  # nvidia-smi not answering under a training: not known, kept
-        self.assertEqual(self.client.get(f"{API}/nodes").data["nodes"][0]["gpu"], GPU_A4000["uuid"])
+        self.assertFalse(admin.get(f"{API}/nodes").data["nodes"][0]["gpu_missing"])
+        self.assertEqual(self.train(task, steps=10).status_code, 200)
+        self.assertEqual(self.node.jobs["job2"]["gpu"], GPU_A4000["uuid"])
+
+    def test_the_nodes_list_keeps_a_gpu_it_cannot_see_now(self):
+        self.node.gpus = [GPU_RTX, GPU_A4000]
+        admin = self.admin()
+        self.give_gpu(admin, GPU_A4000["uuid"])
+        self.node.gpus = []  # nvidia-smi not answering under a training: not known
+        listed = admin.get(f"{API}/nodes").data["nodes"][0]
+        self.assertEqual((listed["gpu"], listed["gpu_missing"]), (GPU_A4000["uuid"], False))
         self.node.gpus = [GPU_RTX]
-        listed = self.client.get(f"{API}/nodes").data["nodes"][0]
-        self.assertEqual((listed["gpu"], listed["gpus_unassigned"]), (None, False))  # one GPU: nothing to assign
-        self.assertNotIn("gpu", training.find_node())
+        listed = admin.get(f"{API}/nodes").data["nodes"][0]
+        self.assertEqual((listed["gpu"], listed["gpus_unassigned"], listed["gpu_missing"]), (GPU_A4000["uuid"], False, True))
+        self.assertEqual(training.find_node()["gpu"], GPU_A4000["uuid"])
 
     def test_a_node_with_one_gpu_or_an_older_node_gets_no_warning_and_no_gpu(self):
         task = make_task(self.user)
@@ -1601,9 +1634,11 @@ class TestSplatMe(BootTestCase):
             dict(GPU_RTX, name="<b>x</b>" * 100), {"uuid": 5, "name": "x", "index": 0, "memory_total": 1, "memory_used": 1},
             dict(GPU_GTX, index=True), dict(GPU_A4000, memory_used="lots"), "GPU", dict(GPU_GTX, compatible="no"),
         ], "supports": "all"})
-        self.assertEqual([g["index"] for g in info["gpus"]], [1, 0])
+        self.assertEqual([g["index"] for g in info["gpus"]], [1, 2, 0])
         self.assertEqual(len(info["gpus"][0]["name"]), 120)
-        self.assertTrue(info["gpus"][1]["compatible"])  # only False says it does not fit
+        # A memory nvidia-smi could not read ([N/A]) is not known, and the GPU is kept
+        self.assertEqual((info["gpus"][1]["memory_total"], info["gpus"][1]["memory_used"]), (16384, None))
+        self.assertTrue(info["gpus"][2]["compatible"])  # only False says it does not fit
         self.assertEqual(info["supports"], {})
         self.assertEqual(node_module.checked_info({"gpus": "many"})["gpus"], [])
 
@@ -2110,11 +2145,11 @@ class TestSplatMe(BootTestCase):
         res = admin.post(f"{API}/node", {"url": self.node.url, "save": False}, format="json")
         self.assertIsNone(res.data["error"])
         self.assertIn("lacks Grow Until", res.data["node"]["update"])
-        self.assertIn("0.3.0 or later", res.data["node"]["update"])
+        self.assertIn("0.3.1 or later", res.data["node"]["update"])
         self.node.version = "0.2.3"
         res = admin.post(f"{API}/node", {"url": self.node.url, "save": False}, format="json")
-        self.assertEqual(res.data["node"]["update"], "Node 0.2.3 trains, but lacks continuing another trainer's model: update it to 0.3.0 or later.")
-        self.node.version = "0.3.0"
+        self.assertEqual(res.data["node"]["update"], "Node 0.2.3 trains, but lacks continuing another trainer's model; choosing its GPU on a machine with several: update it to 0.3.1 or later.")
+        self.node.version = "0.3.1"
         res = admin.post(f"{API}/node", {"url": self.node.url, "save": False}, format="json")
         self.assertIsNone(res.data["node"]["update"])
 
@@ -2750,6 +2785,29 @@ class TestSplatMe(BootTestCase):
         copies = rows[[0, 0]].copy()
         copies[:, 0], copies[:, 2] = [3, 10], [5.4, 5]  # x and z (its box raised with it still holds row 1)
         self.assertEqual(self.converted, [header.replace(b"vertex 4", b"vertex 5") + rows[[0, 2, 3]].tobytes() + copies.tobytes()])
+
+    def test_copies_too_large_for_memory_fail_apply_with_the_reason(self):
+        task, _, _ = self.trained_task()
+        clone = {"type": "clonepatch", "source": {"center": [0, 0, 5], "size": [0.4, 0.4, 1], "turn": 0},
+                 "copies": [{"position": [3, 0, 5], "turn": 0, "raise": 0, "mode": "add"}]}  # fmt: skip
+        self.assertEqual(self.put_edits(task, [clone]).status_code, 200)
+        with mock.patch.object(edits, "copies", side_effect=MemoryError()):
+            self.apply(task)
+        applied = self.status(task)["apply"]
+        self.assertEqual(applied["state"], "failed", applied)
+        self.assertIn("Clone Patch's copies could not be made: not enough memory", applied["error"])
+
+    def test_a_copy_that_replaces_as_many_splats_as_it_adds_is_applied(self):
+        task, header, rows = self.trained_task()  # at (0, 0), (3, 0), (0.5, -0.5), (0, -1.5), all at z 5
+        # One splat copied over one splat: as many in the model after as before, yet not the same model
+        clone = {"type": "clonepatch", "source": {"center": [0, 0, 5], "size": [0.4, 0.4, 1], "turn": 0},
+                 "copies": [{"position": [3, 0, 5], "turn": 0, "raise": 0, "mode": "replace"}]}  # fmt: skip
+        self.assertEqual(self.put_edits(task, [clone]).status_code, 200)
+        self.apply(task)
+        self.assertEqual(self.status(task)["apply"]["state"], "completed", self.status(task)["apply"])
+        copy = rows[[0]].copy()
+        copy[:, 0] = 3
+        self.assertEqual(self.converted, [header + rows[[0, 2, 3]].tobytes() + copy.tobytes()])
 
     def test_a_brush_with_bad_strokes_size_or_view_is_refused(self):
         task, _, _ = self.trained_task()
@@ -4245,3 +4303,9 @@ class TestClonePatchOnSplats(BootTestCase):
         with mock.patch.object(edits, "MAX_COPIED_SPLATS", 8), self.assertRaises(edits.EditsError) as raised:
             edits.copies(rows, [edit])
         self.assertIn("at most 8 splats", str(raised.exception))
+        # The copies of a task's Clone Patches together: each copy in Replace tests every splat of the model
+        full = self.clone((0, 0, 0), (1, 1, 1), [((5, 0, 0), 0, 0, "replace")] * 50)
+        self.assertEqual(len(edits.clean([full] * 4)), 4)
+        with self.assertRaises(edits.EditsError) as raised:
+            edits.clean([full] * 4 + [self.clone((0, 0, 0), (1, 1, 1), [((5, 0, 0), 0, 0, "add")])])
+        self.assertIn("at most 200 copies in all", str(raised.exception))

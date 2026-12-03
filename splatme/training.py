@@ -201,12 +201,7 @@ def check_nodes():
         with ThreadPoolExecutor(max_workers=min(8, len(listed))) as pool:
             results = list(pool.map(ask, listed))
     names = name_after_trainers(results)
-    gone = {entry["id"] for entry, info, _ in results if gpu_gone(entry, info)}
-    for entry, _, _ in results:
-        if entry["id"] in gone:
-            forget_gpu(entry["id"], entry["gpu"])
-    return [({**{k: v for k, v in entry.items() if not (k == "gpu" and entry["id"] in gone)},
-              "name": names.get(entry["id"], entry["name"])}, info, error) for entry, info, error in results]
+    return [({**entry, "name": names.get(entry["id"], entry["name"])}, info, error) for entry, info, error in results]
 
 
 def node_gpus(info):
@@ -216,50 +211,53 @@ def node_gpus(info):
 
 
 def gpu_gone(entry, info):
-    """Whether the GPU given to a node is no longer one it lists (a card removed or replaced: another UUID). Not known
-    when the node lists none."""
+    """Whether the GPU given to a node is not one it lists now (a card removed, replaced or fallen off the bus until a
+    reboot). Not known when the node lists none. It stays given: the node trains on one it picks until it is back."""
     gpus = node_gpus(info)
     return bool(entry.get("gpu")) and bool(gpus) and entry["gpu"] not in {g["uuid"] for g in gpus}
-
-
-def forget_gpu(node_id, gpu):
-    """The node is automatic again: the GPU given to it is gone."""
-    def change(listed):
-        for entry in listed:
-            if entry["id"] == node_id and entry.get("gpu") == gpu:
-                del entry["gpu"]
-                logger.info(f"SplatMe: the splat node {entry['name']} no longer has the GPU it was given ({gpu}): it picks one itself again")
-
-    change_nodes(change)
 
 
 def set_node_gpu(node_id, gpu, info):
     """The GPU a node's trainings use (its UUID, one of the GPUs info lists that its image runs on), or none
     (empty: the node picks)."""
-    gpu = str(gpu or "").strip()
-    if gpu and not any(g["uuid"] == gpu and g.get("compatible", True) for g in node_gpus(info)):
-        raise TrainingError("That GPU is not one this splat node can train on.")
+    edit_node(node_id, gpu=gpu, info=info)
+
+
+def edit_node(node_id, name=None, url=None, token=None, gpu=None, info=None):
+    """A node's form saved at once: its name (None: kept), address (None: kept) and token (None: kept), and the GPU
+    its trainings use (None: kept; empty: the node picks; else a UUID info lists that its image runs on). Nothing is
+    saved when any of them is refused."""
+    if gpu is not None:
+        gpu = str(gpu).strip()
+        if gpu and not any(g["uuid"] == gpu and g.get("compatible", True) for g in node_gpus(info)):
+            raise TrainingError("That GPU is not one this splat node can train on.")
 
     def change(listed):
         entry = next((e for e in listed if e["id"] == node_id), None)
         if entry is None:
             raise TrainingError("That splat node is not set up.")
-        if gpu:
-            entry["gpu"] = gpu
-        else:
-            entry.pop("gpu", None)
+        # Each refusal before anything changes: change_nodes saves nothing when it raises
+        if name is not None:
+            renamed(listed, entry, name)
+        if url is not None:
+            readdressed(entry, url, token)
+        if gpu is not None:
+            if gpu:
+                entry["gpu"] = gpu
+            else:
+                entry.pop("gpu", None)
 
     change_nodes(change)
 
 
 def job_gpu(node, info):
-    """The GPU to send with a job: the one given to its node, when the node takes it (supports gpu) and still has it
-    (one it no longer lists is forgotten); None for the node to pick."""
+    """The GPU to send with a job: the one given to its node, when the node takes it (supports gpu) and lists it now;
+    None for the node to pick."""
     entry = find_node(node.id) if node.id else None
     if not entry or not entry.get("gpu") or not (info.get("supports") or {}).get("gpu"):
         return None
     if gpu_gone(entry, info):
-        forget_gpu(entry["id"], entry["gpu"])
+        logger.info(f"SplatMe: the splat node {entry['name']} does not list the GPU it was given ({entry['gpu']}): it picks one for this training")
         return None
     return entry["gpu"]
 
@@ -333,20 +331,27 @@ def set_node(url, token=None, node_id=None):
 
     def change(listed):
         entry = next((e for e in listed if e["id"] == node_id), None) if node_id else (listed[0] if listed else None)
-        if entry is not None and entry["url"].rstrip("/") != url.rstrip("/") and training_on(entry["id"]):
-            raise TrainingError("A training is under way on this splat node: stop it, or let it end, before changing "
-                                "its address.")
         if entry is None:
             if node_id:
                 raise TrainingError("That splat node is not set up.")
             entry = {"id": "default", "name": DEFAULT_NODE_NAME, "url": "", "token": "", "named": False}
             listed.append(entry)
-        entry["url"] = url
-        if token is not None:
-            entry["token"] = token
+        readdressed(entry, url, token)
         return entry["id"]
 
     return change_nodes(change)
+
+
+def readdressed(entry, url, token):
+    """A listed node at a new address (and token, unless None); refused while it trains, as its training would be
+    lost."""
+    url = (url or "").strip()
+    if entry["url"].rstrip("/") != url.rstrip("/") and training_on(entry["id"]):
+        raise TrainingError("A training is under way on this splat node: stop it, or let it end, before changing "
+                            "its address.")
+    entry["url"] = url
+    if token is not None:
+        entry["token"] = token
 
 
 def add_node(name, url, token=""):
@@ -370,22 +375,20 @@ def add_node(name, url, token=""):
 
 def rename_node(node_id, name):
     """A node's new name; with none it is named after its trainer again (the next time it is asked)."""
+    edit_node(node_id, name=name)
+
+
+def renamed(listed, entry, name):
+    """A listed node's new name (refused when another has it); with none, named after its trainer again."""
     name = str(name or "").strip()
-
-    def change(listed):
-        entry = next((e for e in listed if e["id"] == node_id), None)
-        if entry is None:
-            raise TrainingError("That splat node is not set up.")
-        if not name:
-            entry["named"] = False
-            return
-        if any(e["name"].lower() == name.lower() and e is not entry for e in listed):
-            raise TrainingError(f"A splat node is already named {name}.")
-        if name != entry["name"]:  # a name given by a person is kept: no longer named after its trainer
-            entry["name"] = name
-            entry.pop("named", None)
-
-    change_nodes(change)
+    if not name:
+        entry["named"] = False
+        return
+    if any(e["name"].lower() == name.lower() and e is not entry for e in listed):
+        raise TrainingError(f"A splat node is already named {name}.")
+    if name != entry["name"]:  # a name given by a person is kept: no longer named after its trainer
+        entry["name"] = name
+        entry.pop("named", None)
 
 
 def connect_node(url, token, name):
@@ -1956,7 +1959,11 @@ def shown_model(task, trained, work, use_boundary, report=None, use_edits=True, 
             if check:
                 check()
             base = (lambda rows: inside(rows, 0)) if inside else None
-            found = edits.copies(data, shapes, floaters, base, check)
+            try:
+                found = edits.copies(data, shapes, floaters, base, check)
+            except MemoryError:
+                # As the floaters: a training goes on without the edits, Apply fails, both saying why
+                raise edits.EditsError("Clone Patch's copies could not be made: not enough memory. Place fewer copies, or make their sources smaller.") from None
             if found is not None:
                 counts["copied"] = len(found)
             return found
@@ -1978,7 +1985,8 @@ def shown_model(task, trained, work, use_boundary, report=None, use_edits=True, 
         raise EditsRemoveAll()
     removed = {name: counts[name] or None for name in counts}
     removed["made_with"] = made_with  # which edits it was made with (edits.fingerprint): see set_shown
-    if kept == 0 or (kept == total and not change):
+    # Copies added count in kept: as many as were removed still make another model
+    if kept == 0 or (kept == total and not change and not counts["copied"]):
         return trained, removed
     return dest, removed
 

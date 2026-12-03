@@ -262,7 +262,7 @@ class EditorPanel extends React.Component {
                 onPaintEnd: () => this.setState({painting: null}),
                 onPatchPhase: phase => this.setPatching({phase, ...(phase === "draw" ? {count: null, corners: 0} : {})}),
                 onPatchDepth: depth => this.setPatching({depth}),
-                onPatchSource: ({count, tooMany}) => this.setPatching({count, tooMany}),
+                onPatchSource: ({count, tooMany, error}) => this.setPatching({count, tooMany, patchError: error || null}),
                 onPatchCorners: corners => this.setPatching({corners}),
                 onPatchTurn: (turn, raise) => this.setPatching({turn, raise}),
                 onPatchCopies: this.handlePatchCopies,
@@ -748,7 +748,7 @@ class EditorPanel extends React.Component {
     // A copy placed: each one Undo
     handleSplatCopies = (index, copies, full) => {
         if (full){
-            this.setCopying({full: true});
+            this.setCopying({full});
             return;
         }
         const edits = this.state.edits.slice();
@@ -761,7 +761,9 @@ class EditorPanel extends React.Component {
         const found = (this.state.clones || []).find(c => c.index === index);
         if (!found) return null;
         const added = (this.state.clones || []).reduce((sum, c) => sum + c.splats * c.copies, 0);
-        return {...found, tooBig: found.splats > MAX_SOURCE_SPLATS, tooMany: added > MAX_COPIED_SPLATS};
+        // The box's splats in all, as the server counts them (edits.copies), not only those the edits above keep
+        const held = found.inBox !== undefined ? found.inBox : found.splats;
+        return {...found, tooBig: held > MAX_SOURCE_SPLATS, tooMany: added > MAX_COPIED_SPLATS};
     }
 
     // A Repair button: the surface brush in its mode, Straighten's line to click, or a box doing its op in the middle
@@ -860,6 +862,7 @@ class EditorPanel extends React.Component {
 
     remove(index){
         this.endLineFor();
+        if (this.state.patching || this.state.copying) this.endTool();  // they place an edit's copies by its place in the list
         const edits = this.state.edits.filter((_e, i) => i !== index);
         const { selected } = this.state;
         this.change(edits, selected === index ? -1 : selected > index ? selected - 1 : selected);
@@ -876,7 +879,7 @@ class EditorPanel extends React.Component {
     step(taken){
         if (!taken) return;
         this.endLineFor();
-        if (this.state.patching) this.endTool();  // its copies were those before the step
+        if (this.state.patching || this.state.copying) this.endTool();  // its copies were those before the step, by its place in the list
         const { edits, history } = taken;
         const selected = this.state.selected < edits.length ? this.state.selected : -1;
         this.freshBrush = true;
@@ -887,6 +890,7 @@ class EditorPanel extends React.Component {
 
     clear = () => {
         if (!window.confirm(_("Remove all the edits? Update the Model afterwards for the task's model to be whole again."))) return;
+        this.endTool();
         this.change([], -1);
     };
 
@@ -1061,9 +1065,11 @@ class EditorPanel extends React.Component {
                                 onClick={() => this.setCopyMode(m)}>{_(label)}</button>)}
                 </div>
                 <p>{_(SPLAT_COPY_MODES.find(([m]) => m === mode)[2])}</p>
-                <p>{_("Move the pointer over the splats: the copy follows it. Click to place it; the wheel turns it, Up and Down raise and lower it. Drag turns the view, right-drag moves it, Shift+wheel zooms.")}</p>
+                <p>{_("Move the pointer over the splats: the copy follows it. Click or tap to place it; the wheel or the buttons below turn it, Up and Down or the arrows raise and lower it. Drag turns the view, right-drag moves it, Shift+wheel zooms.")}</p>
                 <p className="splatme-editor-patch-state">{_("Turn")}: {turn}°, {_("Height")}: {raise >= 0 ? "+" : ""}{Math.round(raise * 100)} cm. {copies === 1 ? _("1 copy placed.") : copies + " " + _("copies placed.")}</p>
-                {full ? <p className="text-warning">{_("An edit holds at most 50 copies: press Done, then start another.")}</p> : ""}
+                {this.renderNudges()}
+                {full ? <p className="text-warning">{full === "task" ? _("A task holds at most 200 copies in all.") :
+                    _("An edit holds at most 50 copies: press Done, then start another.")}</p> : ""}
                 <div className="splatme-editor-drawing-actions">
                     <button type="button" className="btn btn-sm btn-primary" onClick={() => this.endTool()}>{_("Done")}</button>
                 </div>
@@ -1071,10 +1077,23 @@ class EditorPanel extends React.Component {
         );
     }
 
+    // The copy being placed turned and raised by buttons, for a touch screen with no wheel or keys
+    renderNudges(){
+        const nudge = (notches, steps) => this.viewer && this.viewer.nudgeCopy(notches, steps);
+        return (
+            <div className="btn-group btn-group-sm splatme-editor-nudges" role="group" aria-label={_("Turn or raise the copy")}>
+                <button type="button" className="btn btn-default" title={_("Turn Left")} aria-label={_("Turn Left")} onClick={() => nudge(1, 0)}><i className="fa fa-undo"></i></button>
+                <button type="button" className="btn btn-default" title={_("Turn Right")} aria-label={_("Turn Right")} onClick={() => nudge(-1, 0)}><i className="fa fa-redo"></i></button>
+                <button type="button" className="btn btn-default" title={_("Raise")} aria-label={_("Raise")} onClick={() => nudge(0, 1)}><i className="fa fa-arrow-up"></i></button>
+                <button type="button" className="btn btn-default" title={_("Lower")} aria-label={_("Lower")} onClick={() => nudge(0, -1)}><i className="fa fa-arrow-down"></i></button>
+            </div>
+        );
+    }
+
     // Move's or Smooth's settings, each with - and + to change it a step at a time (each step one Undo)
     // While the surface brush is on: its modes, what the mode does, its size (and Raise's step), and Done
     renderPatching(){
-        const { phase, shape, depth, mode, turn, raise, count, tooMany, corners, copies, full } = this.state.patching;
+        const { phase, shape, depth, mode, turn, raise, count, tooMany, corners, copies, full, patchError } = this.state.patching;
         const depthText = depth < 1 ? Math.round(depth * 100) + " cm" : (Math.round(depth * 100) / 100) + " m";
         return (
             <div className="alert alert-info splatme-editor-drawing splatme-editor-patch">
@@ -1086,8 +1105,9 @@ class EditorPanel extends React.Component {
                                         onClick={() => { this.setPatching({mode: m}); this.viewer.setPatchMode(m); }}>{_(label)}</button>)}
                         </div>
                         <p>{_(PATCH_MODES.find(([m]) => m === mode)[2])}</p>
-                        <p>{_("Move the pointer over the model: the copy follows it. Click to place it; the wheel turns it, Up and Down raise and lower it. Drag turns the view, right-drag moves it, Shift+wheel zooms.")}</p>
+                        <p>{_("Move the pointer over the model: the copy follows it. Click or tap to place it; the wheel or the buttons below turn it, Up and Down or the arrows raise and lower it. Drag turns the view, right-drag moves it, Shift+wheel zooms.")}</p>
                         <p className="splatme-editor-patch-state">{_("Turn")}: {turn}°, {_("Height")}: {raise >= 0 ? "+" : ""}{Math.round(raise * 100)} cm. {copies === 1 ? _("1 copy placed.") : copies + " " + _("copies placed.")}</p>
+                        {this.renderNudges()}
                         {full ? <p className="text-warning">{_("An edit holds at most 50 copies: press Done, then start another.")}</p> : ""}
                     </div> :
                     <div>
@@ -1102,7 +1122,7 @@ class EditorPanel extends React.Component {
                             _("What is lit is copied. Drag the arrows beside the outline up or down, or turn the wheel, to reach deeper behind the surface (an object down to the ground under it) or less deep.")}</p>
                         {phase === "depth" ?
                             <p className="splatme-editor-patch-state">
-                                {_("Depth")}: {depthText}. {count === null ? _("Finding what it takes…") : tooMany ? _("It takes more than") + " " + tooMany.toLocaleString("en-US") + " " + _("triangles: outline less, or make it less deep.") :
+                                {_("Depth")}: {depthText}. {count === null ? _("Finding what it takes…") : patchError ? patchError : tooMany ? _("It takes more than") + " " + tooMany.toLocaleString("en-US") + " " + _("triangles: outline less, or make it less deep.") :
                                     count === 0 ? _("It takes nothing: outline part of the model.") : count.toLocaleString("en-US") + " " + _("triangles.")}
                             </p> : ""}
                     </div>}

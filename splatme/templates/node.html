@@ -149,7 +149,10 @@ runs on.
         return b;
     }
     function gpuText(g){
-        return g.name + ", " + (g.memory_total / 1024).toFixed(1) + " GB (" + (g.memory_used / 1024).toFixed(1) + " GB in use)";
+        // Its memory, when nvidia-smi could read it
+        if (typeof g.memory_total !== "number") return g.name;
+        return g.name + ", " + (g.memory_total / 1024).toFixed(1) + " GB" +
+            (typeof g.memory_used === "number" ? " (" + (g.memory_used / 1024).toFixed(1) + " GB in use)" : "");
     }
     function trainerName(kind){ return kind === "lichtfeld" ? "LichtFeld Studio" : "OpenSplat"; }
 
@@ -162,14 +165,17 @@ runs on.
             if (data.url !== undefined) box.appendChild(line("fa fa-link", "Node Address: " + (data.url || "not set")));
         }else{
             var node = data.node, gpu = node.gpu || {}, gpus = node.gpus || [];
-            box.className = "alert alert-" + (data.gpus_unassigned ? "warning" : "success") + " splatme-node-state";
-            if (data.gpus_unassigned){
-                // Several GPUs and none assigned: it trains on the first its image runs on until one is
+            var warn = data.gpus_unassigned || data.gpu_missing;
+            box.className = "alert alert-" + (warn ? "warning" : "success") + " splatme-node-state";
+            if (warn){
+                // Several GPUs and none assigned, or the one assigned not there now (removed, replaced, or lost
+                // until a reboot): it trains on the first its image runs on until one is
                 var warning = line("fa fa-exclamation-triangle", "");
                 var bold = document.createElement("b");
-                bold.textContent = "This splat node has unassigned GPUs. " + (EDITABLE && admin ?
-                    "Assign one by editing the splat node's options (Edit) and selecting the desired compatible GPU." :
-                    "An administrator can assign one by editing the splat node's options, under Administration > SplatMe.");
+                bold.textContent = (data.gpu_missing ? "The GPU assigned to this splat node is not on its machine now: it " +
+                    "trains on one it picks until the GPU is back or another is assigned. " :
+                    "This splat node has unassigned GPUs. ") + (EDITABLE && admin ? "Assign one: Edit, then GPU." :
+                    "An administrator can assign one in SplatMe → Node Settings.");
                 warning.appendChild(bold);
                 box.appendChild(warning);
             }
@@ -178,10 +184,10 @@ runs on.
             if (gpus.length > 1){
                 gpus.forEach(function(g){
                     box.appendChild(line("fa fa-microchip", "GPU " + g.index + ": " + gpuText(g) +
-                        (g.uuid === data.gpu ? ", assigned to this node" : "") +
+                        (g.assigned ? ", assigned to this node" : "") +
                         (g.compatible === false ? ", not one this node's image runs on" : "")));
                 });
-                if (!data.gpu && !triedNow) box.appendChild(line("fa fa-random", "GPU: automatic, the first one its image runs on"));
+                if (!gpus.some(function(g){ return g.assigned; }) && !triedNow) box.appendChild(line("fa fa-random", "GPU: automatic, the first one its image runs on"));
             }else if (gpu.name) box.appendChild(line("fa fa-microchip", gpuText(gpu)));
             box.appendChild(line("fa fa-cogs", node.trainer + ", node " + node.version));
             box.appendChild(line("fa fa-tasks", node.busy ? "Training now, " + node.queued + " waiting" : "Idle"));
@@ -326,10 +332,10 @@ runs on.
     function notes(){
         note.innerHTML = "";
         if (!EDITABLE && admin){
-            note.appendChild(line("fa fa-info-circle", "Change the splat nodes under Administration, "));
+            note.appendChild(line("fa fa-info-circle", "Change the splat nodes in "));
             var link = document.createElement("a");
             link.href = "/plugins/splatme/admin/";
-            link.textContent = "SplatMe";
+            link.textContent = "SplatMe → Node Settings";
             note.firstChild.appendChild(link);
             note.firstChild.appendChild(document.createTextNode("."));
         }

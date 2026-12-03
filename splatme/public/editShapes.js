@@ -37,8 +37,9 @@ export const STRENGTHS = [["light", "Light"], ["medium", "Medium"], ["strong", "
 // Colour Adjust's sliders: the edit's field and its name in the panel
 export const COLOURS = [["brightness", "Brightness"], ["contrast", "Contrast"], ["saturation", "Saturation"], ["warmth", "Warmth"]];
 const LUMA = [0.2126, 0.7152, 0.0722];
-// Clone Patch on the splats: as edits.py's MAX_COPIES, MAX_SOURCE_SPLATS, MAX_COPIED_SPLATS and MAX_RAISE
+// Clone Patch on the splats: as edits.py's MAX_COPIES, MAX_TASK_COPIES, MAX_SOURCE_SPLATS, MAX_COPIED_SPLATS and MAX_RAISE
 export const MAX_SPLAT_COPIES = 50;
+export const MAX_TASK_COPIES = 200;  // edits.py's MAX_TASK_COPIES: a task's Clone Patches' copies together
 export const MAX_SOURCE_SPLATS = 200000;
 export const MAX_COPIED_SPLATS = 2000000;
 export const MAX_COPY_RAISE = 20;
@@ -189,11 +190,16 @@ export function keepMask(xs, ys, zs, edits, out, base, floaters, clones){
             return;
         }
         if (edit.type === "clonepatch"){
-            // clones, when given, gets what each Clone Patch copies: the splats kept so far inside its source
+            // clones, when given, gets what each Clone Patch copies: the splats kept so far inside its source, and
+            // how many splats its box holds in all (what edits.copies limits: MAX_SOURCE_SPLATS)
             if (clones){
                 const box = {type: "box", ...edit.source}, source = [];
-                for (let i = 0; i < n; i++) if (keep[i] && insideBox(box, xs[i], ys[i], zs[i])) source.push(i);
-                clones.push({index, source: Int32Array.from(source)});
+                let inBox = 0;
+                for (let i = 0; i < n; i++) if (insideBox(box, xs[i], ys[i], zs[i])){
+                    inBox++;
+                    if (keep[i]) source.push(i);
+                }
+                clones.push({index, source: Int32Array.from(source), inBox});
             }
             for (const copy of edit.copies) if (copy.mode === "replace") applyShape(xs, ys, zs, copyBox(edit, copy), keep, base);
             return;
@@ -238,7 +244,7 @@ export function sourceHeight(xs, ys, zs, source){
 // splats), trimmed by the copies after it in Replace and by the edits below. floaters as for keepMask.
 export function splatCopies(xs, ys, zs, edits, clones, floaters){
     const floating = floaters && floaters.length ? new Set(floaters) : null;
-    return clones.map(({index, source}) => {
+    return clones.map(({index, source, inBox}) => {
         const edit = edits[index], m = source.length;
         const local = floating ? Array.from(source.keys()).filter(p => floating.has(source[p])) : null;
         const copies = edit.copies.map((copy, j) => {
@@ -251,7 +257,7 @@ export function splatCopies(xs, ys, zs, edits, clones, floaters){
             const later = [{...edit, copies: edit.copies.slice(j + 1)}, ...edits.slice(index + 1)];
             return {copy, keep: keepMask(mx, my, mz, later, new Uint8Array(m), null, local)};
         });
-        return {index, source, copies};
+        return {index, source, inBox, copies};
     });
 }
 

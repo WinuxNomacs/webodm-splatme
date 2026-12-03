@@ -9,7 +9,7 @@ import { SparkRenderer, SplatMesh, PackedSplats, utils } from "@sparkjsdev/spark
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { keepMask, boundaryMask, framing, round, strokeRing, brushStroke, colourEdit, colourMatrix, plyPositions, BRUSH_SIZES,
-    splatCopies, copyPlace, copyBox, sourceHeight, MAX_SPLAT_COPIES } from "../editShapes.js";
+    splatCopies, copyPlace, copyBox, sourceHeight, MAX_SPLAT_COPIES, MAX_TASK_COPIES, MAX_COPY_RAISE } from "../editShapes.js";
 import { cloneSource, copyMatrix, MAX_COPIES } from "../meshEdits.js";
 import { SNAP_PIXELS, pixelWidth } from "../measure.js";
 
@@ -94,8 +94,8 @@ function lineMaterial(color){
 // snap(pick) (a promise of {point, snapped}: the pick {hit, origin, direction, radius} moved onto the point cloud),
 // onMeasurePoints(points) as they are clicked, onMeasure(kind, points) when a measurement is finished and
 // onMeasureEnd() when measuring stops; for Clone Patch on the splats, onClones(list) when the edits shown change
-// ({index, splats, copies, added}: each Clone Patch's edit, its source's splats, its copies and the splats they
-// show), onSplatCopies(index, copies, full) when a click places a copy (full: MAX_SPLAT_COPIES were placed already),
+// ({index, splats, inBox, copies, added}: each Clone Patch's edit, its source's splats (inBox: all its box holds), its copies and the splats they
+// show), onSplatCopies(index, copies, full) when a click places a copy (full: "edit" when MAX_SPLAT_COPIES were placed already, "task" when the task has MAX_TASK_COPIES),
 // onCopyTurn(turn, raise) and onCopyingEnd() when placing stops
 export function createViewer(container, handlers){
     const colors = {
@@ -494,7 +494,13 @@ export function createViewer(container, handlers){
             if (handlers.onPatchCorners) handlers.onPatchCorners(patch.corners.length);
             return true;
         }
-        if (patch.phase === "place") dropPatchCopy();
+        if (patch.phase === "place"){
+            // Where it was clicked: a tap on a touch screen moves no pointer before it
+            const hit = gpuHit(event, PATCH_REACH);
+            patch.hit = hit === undefined ? surfaceHitRay(event) : hit;
+            movePatchPreview();
+            dropPatchCopy();
+        }
         return true;
     }
     function finishPatchPolygon(){
@@ -524,13 +530,25 @@ export function createViewer(container, handlers){
         if (!delta) return true;
         if (event.shiftKey && patch.phase === "place") return false;
         if (patch.phase === "depth") setPatchDepth(Math.max(PATCH_DEPTHS[0], patch.depth) * (delta < 0 ? PATCH_STEP : 1 / PATCH_STEP));
-        else {
-            patch.turn = ((patch.turn + (delta < 0 ? PATCH_TURN : -PATCH_TURN)) % 360 + 360) % 360;
-            if (patch.turn > 180) patch.turn -= 360;
+        else nudgeCopy(delta < 0 ? 1 : -1, 0);
+        return true;
+    }
+    // The copy being placed (either tool's) turned by notches of PATCH_TURN (more: counter-clockwise) and raised by
+    // steps of PATCH_RAISE, within MAX_COPY_RAISE (the server's limit): the wheel, Up and Down, or the panel's buttons
+    function nudgeCopy(notches, steps){
+        const placing = patch && patch.phase === "place" ? patch : copying;
+        if (!placing) return;
+        let turn = ((placing.turn + notches * PATCH_TURN) % 360 + 360) % 360;
+        if (turn > 180) turn -= 360;
+        placing.turn = turn;
+        placing.raise = round4(Math.max(-MAX_COPY_RAISE, Math.min(MAX_COPY_RAISE, placing.raise + steps * PATCH_RAISE)));
+        if (placing === patch){
             movePatchPreview();
             if (handlers.onPatchTurn) handlers.onPatchTurn(patch.turn, patch.raise);
+        } else {
+            moveGhost();
+            if (handlers.onCopyTurn) handlers.onCopyTurn(copying.turn, copying.raise);
         }
-        return true;
     }
     function onPatchKey(event){
         if (!patch || (event.target.closest && event.target.closest("input, textarea, select"))) return;
@@ -544,9 +562,7 @@ export function createViewer(container, handlers){
             undoPatchCorner();
         } else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && patch.phase === "place"){
             event.preventDefault();
-            patch.raise = round4(patch.raise + (event.key === "ArrowUp" ? PATCH_RAISE : -PATCH_RAISE));
-            movePatchPreview();
-            if (handlers.onPatchTurn) handlers.onPatchTurn(patch.turn, patch.raise);
+            nudgeCopy(0, event.key === "ArrowUp" ? 1 : -1);
         }
     }
 
@@ -810,7 +826,7 @@ export function createViewer(container, handlers){
         for (const view of copyViews) view.meshes.forEach(dropCopyMesh);
         copyViews = next;
         if (handlers.onClones){
-            handlers.onClones(found.map(({index, source, copies}) => ({index, splats: source.length, copies: copies.length,
+            handlers.onClones(found.map(({index, source, inBox, copies}) => ({index, splats: source.length, inBox, copies: copies.length,
                 added: copies.reduce((sum, c) => sum + c.keep.reduce((a, b) => a + b, 0), 0)})));
         }
         if (copying) refreshGhost();
@@ -902,8 +918,9 @@ export function createViewer(container, handlers){
         if (best >= 0) copying.at = [xs[best], ys[best], zs[best]];
         const copy = ghostCopy(), edit = edits[copying.index];
         if (!copy || !edit) return true;
-        if (edit.copies.length >= MAX_SPLAT_COPIES){
-            if (handlers.onSplatCopies) handlers.onSplatCopies(copying.index, edit.copies, true);
+        const all = edits.reduce((sum, e) => sum + (e.type === "clonepatch" ? e.copies.length : 0), 0);
+        if (edit.copies.length >= MAX_SPLAT_COPIES || all >= MAX_TASK_COPIES){
+            if (handlers.onSplatCopies) handlers.onSplatCopies(copying.index, edit.copies, edit.copies.length >= MAX_SPLAT_COPIES ? "edit" : "task");
             return true;
         }
         if (handlers.onSplatCopies) handlers.onSplatCopies(copying.index, [...edit.copies, copy], false);
@@ -913,10 +930,7 @@ export function createViewer(container, handlers){
         if (event.shiftKey) return false;
         const delta = event.deltaY || event.deltaX;
         if (!delta) return true;
-        copying.turn = ((copying.turn + (delta < 0 ? PATCH_TURN : -PATCH_TURN)) % 360 + 360) % 360;
-        if (copying.turn > 180) copying.turn -= 360;
-        moveGhost();
-        if (handlers.onCopyTurn) handlers.onCopyTurn(copying.turn, copying.raise);
+        nudgeCopy(delta < 0 ? 1 : -1, 0);
         return true;
     }
     function onCopyingKey(event){
@@ -924,9 +938,7 @@ export function createViewer(container, handlers){
         if (event.key === "Escape") endCopying();
         else if (event.key === "ArrowUp" || event.key === "ArrowDown"){
             event.preventDefault();
-            copying.raise = round4(copying.raise + (event.key === "ArrowUp" ? PATCH_RAISE : -PATCH_RAISE));
-            moveGhost();
-            if (handlers.onCopyTurn) handlers.onCopyTurn(copying.turn, copying.raise);
+            nudgeCopy(0, event.key === "ArrowUp" ? 1 : -1);
         }
     }
 
@@ -1012,13 +1024,17 @@ export function createViewer(container, handlers){
         }
     }
 
+    // A Clone Patch on the splats, whose source is a box (the model's is an outline on the screen, with no handles)
+    function splatSource(edit){
+        return edit.type === "clonepatch" && !!edit.source && Array.isArray(edit.source.center);
+    }
     function drawShapes(){
         transform.detach();
         clearGroup(shapes);
         handles = edits.map((edit, i) => {
             // Floaters, Colour Adjust and the model's whole-model edits have no shape: an empty group keeps the
             // handles numbered as the edits
-            const object = edit.type === "box" ? boxObject(edit) : edit.type === "clonepatch" ? boxObject({...edit.source, keep: true}) : edit.type === "lasso" ? lassoObject(edit) :
+            const object = edit.type === "box" ? boxObject(edit) : edit.type === "clonepatch" ? (splatSource(edit) ? boxObject({...edit.source, keep: true}) : new THREE.Group()) : edit.type === "lasso" ? lassoObject(edit) :
                 edit.type === "brush" ? brushObject(edit) : edit.type === "polygon" ? polygonObject(edit) : new THREE.Group();
             // Only the edit picked in the list shows its shape: the others show only in what they hide
             object.visible = i === selected;
@@ -1035,7 +1051,7 @@ export function createViewer(container, handlers){
             const square = sourceObject({source: picked.source, patch: 2 * picked.strokes[0].radius});
             if (square) shapes.add(square);
         }
-        if (selected >= 0 && edits[selected] && (edits[selected].type === "box" || edits[selected].type === "clonepatch")) transform.attach(handles[selected]);
+        if (selected >= 0 && edits[selected] && (edits[selected].type === "box" || splatSource(edits[selected]))) transform.attach(handles[selected]);
     }
 
     // Straighten's traced line through its points, each a dot, and dashed, the straight line it is moved onto (its
@@ -1587,8 +1603,8 @@ export function createViewer(container, handlers){
             size: object.scale.toArray().map(v => Math.max(round(Math.abs(v)), 0.01)),
             turn: round(((turn * 180 / Math.PI) % 360 + 360) % 360)
         };
-        // A Clone Patch's handles move its source
-        const box = edits[index].type === "clonepatch" ? {...edits[index], source: placed} : {...edits[index], ...placed};
+        // A Clone Patch's handles move its source (its copies' anchor kept, as when its fields are typed in)
+        const box = edits[index].type === "clonepatch" ? {...edits[index], source: {...edits[index].source, ...placed}} : {...edits[index], ...placed};
         edits[index] = box;
         queueMask();
         if (handlers.onBoxChange) handlers.onBoxChange(index, box);
@@ -2297,7 +2313,7 @@ export function createViewer(container, handlers){
             const copied = copyViews.reduce((sum, v) => sum + v.meshes.reduce((s, item) => s + item.keep.reduce((a, b) => a + b, 0), 0), 0);
             return shown ? shown.reduce((a, b) => a + b, 0) + copied : 0;
         },
-        startCopying, endCopying, setCopyMode,
+        startCopying, endCopying, setCopyMode, nudgeCopy,
         // The median height of what the Clone Patch at index copies now (null for nothing): where its copies anchor
         sourceHeight(index){
             const clone = clonesShown.find(c => c.index === index);

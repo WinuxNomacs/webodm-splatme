@@ -10,10 +10,11 @@ MIN_VERSION = (0, 2, 0)
 # The first node that keeps a job's ref (to find a job whose upload's answer was lost)
 REF_VERSION = (0, 2, 2)
 # The node this SplatMe was released with: an older one trains, without what came since
-CURRENT_VERSION = (0, 3, 0)
+CURRENT_VERSION = (0, 3, 1)
 # What each node version added that SplatMe uses, for the notice to an older node's administrator
 ADDED = (((0, 2, 3), "Grow Until and datasets over 2 GB"),
-         ((0, 3, 0), "continuing another trainer's model"))
+         ((0, 3, 0), "continuing another trainer's model"),
+         ((0, 3, 1), "choosing its GPU on a machine with several"))
 CREATE_TIMEOUT = 600  # seconds the node may take to answer a new job, once its zip is sent
 KIND = re.compile(r"^[a-z0-9_-]{1,32}$")
 
@@ -51,16 +52,19 @@ def checked_info(info):
         if not (isinstance(properties, list) and all(isinstance(p, str) for p in properties)
                 and (degrees is None or isinstance(degrees, list) and all(isinstance(d, int) for d in degrees))):
             del out["continue_from"]
-    # Each GPU in the form the pages show it: its UUID and name as text, its index and memory as whole numbers
+    # Each GPU in the form the pages show it: its UUID and name as text, its index and memory as whole numbers (a
+    # memory nvidia-smi could not read, None)
+    def whole(n):
+        return n if isinstance(n, int) and not isinstance(n, bool) else None
+
     gpus = out.get("gpus")
     out["gpus"] = [
-        {"index": g["index"], "uuid": g["uuid"][:80], "name": g["name"][:120], "memory_total": g.get("memory_total"),
-         "memory_used": g.get("memory_used"), "compute_cap": g.get("compute_cap") if isinstance(g.get("compute_cap"), str) else None,
+        {"index": g["index"], "uuid": g["uuid"][:80], "name": g["name"][:120], "memory_total": whole(g.get("memory_total")),
+         "memory_used": whole(g.get("memory_used")), "compute_cap": g.get("compute_cap") if isinstance(g.get("compute_cap"), str) else None,
          "compatible": g.get("compatible") is not False}
         for g in (gpus if isinstance(gpus, list) else [])[:16]
         if isinstance(g, dict) and isinstance(g.get("uuid"), str) and isinstance(g.get("name"), str)
         and isinstance(g.get("index"), int) and not isinstance(g.get("index"), bool)
-        and all(isinstance(g.get(k), int) and not isinstance(g.get(k), bool) for k in ("memory_total", "memory_used"))
     ]
     if not isinstance(out.get("supports"), dict):
         out["supports"] = {}
