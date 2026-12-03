@@ -16,10 +16,8 @@ None open.
 
 **Up next**
 
-0. Release 0.6.0 (plugin 0.6.0, node 0.3.1): review, fixes and release check done (2026-12-02; see "Release
-   review of 0.6.0", "Fixes from the release review of 0.6.0", "Release check of 0.6.0"); `release/0.6.0` merged.
-   Left: the user's workflow run by hand (O: the legacy image built on a runner), then the tag `v0.6.0`; after it,
-   the directory entry (branch on the user's fork) and P5 on a GTX 10.
+0. P5: the upgrade's move to the legacy image checked on a GTX 10 now that 0.6.0's images are published (0.5.0's
+   `splatnode.sh` installs the standard node, the new one upgrades it, a training follows).
 1. A legacy splat node for GTX 10 series GPUs (asked 2026-12-01, built on branch `legacy-node`, merged): checked
    here as far as an RTX 50 allows, then on a GTX 1080 (2026-12-02): it installs, trains and shows, at Draft and
    High. See "31. A legacy splat node for GTX 10 series GPUs" (Live, GTX 1080).
@@ -94,6 +92,14 @@ Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix
 
 **Done**
 
+- Release 0.6.0 (released 2026-12-02): Clone Patch on the splats and the model, the legacy node for GTX 10, several
+  GPUs; node 0.3.1; WebODM 4.0.0 or later, tested on 4.1.1. Run by hand 47009225336 built the three images (the
+  legacy one on a runner for the first time); tag `v0.6.0` on bbcae46, Release run 47020168361 succeeded (the zip,
+  `splatnode.sh`, the three images as 0.3.1 and `latest`, each pulled without a login, the docs). The published
+  zip's SHA-256 is `54b7e614...` (the same files as the release check's `e8befb7c...`, built from 1673901: only the
+  zip's timestamps differ). Directory entry: branch `splatme-0.6.0` on the user's fork (37fb00e, from upstream's
+  `main`), draft pull request https://github.com/WebODM/WebODM-Plugins/pull/21. See "Release review of 0.6.0",
+  "Fixes from the release review of 0.6.0" and "Release check of 0.6.0".
 - Clone Patch on the 3D model (built 2026-11-29, branch `clone-patch`, merged): the selection, its depth, copies
   in Fill or Replace, Place More Copies, Update the Model. Unreleased, with WebODM 4.1.0's phase. See "30. Clone
   Patch on the 3D model (built 2026-11-29)".
