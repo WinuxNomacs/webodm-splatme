@@ -21,6 +21,17 @@ describe("Clone Patch on the splats", () => {
         expect(Array.from(found[0].copies[0].keep)).toEqual([1, 1]);
     });
 
+    test("a source's limit counts every splat its box holds, as the server does, not only those the edits above keep", () => {
+        const [xs, ys, zs] = points([[0, 0, 0], [0.1, 0, 0], [0.2, 0, 0], [5, 5, 0]]);
+        const removeTwo = {type: "box", keep: false, center: [0.15, 0, 0], size: [0.2, 1, 1], turn: 0};
+        const edit = clone([0, 0, 0], [1, 1, 1], [[[10, 0, 0], 0, 0, "add"]]);
+        const clones = [];
+        keepMask(xs, ys, zs, [removeTwo, edit], new Uint8Array(4), null, null, clones);
+        const found = splatCopies(xs, ys, zs, [removeTwo, edit], clones);
+        expect(Array.from(found[0].source)).toEqual([0]);
+        expect(found[0].inBox).toBe(3);
+    });
+
     test("a copy is anchored at its source's height, its box going with it", () => {
         const edit = clone([0.5, 0, 4], [2, 2, 10], [[[10, 20, 3], 0, 0.25, "replace"]]);
         edit.source.anchor = 0.25;
