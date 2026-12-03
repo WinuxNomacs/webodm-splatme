@@ -16,10 +16,10 @@ None open.
 
 **Up next**
 
-0. Release 0.6.0 (plugin 0.6.0, node 0.3.1): the review is done (2026-12-02, see "Release review of 0.6.0"); its
-   fixes on branches (editor A, F to I, Q, R; plugin B, J, L, P, T, U, AF; node K, M, V, X, Y, AA, AB; release E,
-   AC to AE; docs C, D, N and the rest), then the user's workflow run by hand (O), the release check on WebODM 4.1.1,
-   the release branch.
+0. Release 0.6.0 (plugin 0.6.0, node 0.3.1): review, fixes and release check done (2026-12-02; see "Release
+   review of 0.6.0", "Fixes from the release review of 0.6.0", "Release check of 0.6.0"); `release/0.6.0` merged.
+   Left: the user's workflow run by hand (O: the legacy image built on a runner), then the tag `v0.6.0`; after it,
+   the directory entry (branch on the user's fork) and P5 on a GTX 10.
 1. A legacy splat node for GTX 10 series GPUs (asked 2026-12-01, built on branch `legacy-node`, merged): checked
    here as far as an RTX 50 allows, then on a GTX 1080 (2026-12-02): it installs, trains and shows, at Draft and
    High. See "31. A legacy splat node for GTX 10 series GPUs" (Live, GTX 1080).
@@ -902,6 +902,23 @@ anyone who may see the task, its file kept per task until the edits or the model
   frees the panel; the notice shows after a change and clears after Apply; Cancel stops an Apply and keeps the
   model; at 320 px the drawing controls stay in sight; a plain user who may not see the task gets the heading,
   the link back and the reason; no console error.
+
+### Release check of 0.6.0 (done 2026-12-02: passed)
+
+`dist/splatme-0.6.0.zip` from 1673901 (branch `release/0.6.0`), SHA-256 `e8befb7c...`, and a node image from its
+`node/` (0.3.1), on a throwaway WebODM 4.1.1 (`rehearse.sh`, the Brighton Beach task copied twice). 0.5.0 installed
+with its node 0.3.0 (its own `splatnode.sh`): a training completed, the three saved settings, a longer training
+started. The plugin upgraded to 0.6.0 under it (refused over the installed one, deleted, sent again): after the
+restart the record stood still, one `revive` took it over, it completed. Settings and token unchanged; the browser
+that visited before loaded `main.js?v=0.6.0` and the new bundles from the network. The 0.3.0 node told "lacks
+choosing its GPU on a machine with several: update it to 0.3.1 or later" (J). Continue on the old node completed.
+`splatnode.sh upgrade` with no terminal while training: refused naming `--force`, exit 1, files unchanged; once
+idle: "The splat node runs version 0.3.1 (it was 0.3.0). Its jobs and token are kept." (and "The previous image is
+still used ...: kept", the stand-in's tag). On 0.6.0 and 0.3.1: Continue, the node busy with no error, a second
+training queued, the worker restarted mid-training and taken over, both completed; the pages without console
+errors. Logs: only the two takeovers. Not checked here: the upgrade's move to the legacy image on a GTX 10 (P5,
+after the release). Cleaned: the node uninstalled, `splatme-node:latest` tagged back, the stack and its volumes,
+the image and the scratch folder removed; the `sm-` containers as they were.
 
 ### Fixes from the release review of 0.6.0 (built 2026-12-02)
 
