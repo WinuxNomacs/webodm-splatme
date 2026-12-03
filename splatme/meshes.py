@@ -418,17 +418,19 @@ def info(task):
 
 def drop_cached_models(task):
     """
-    WebODM's smaller copies of a large GLB for its 3D view (Task.get_safe_textured_model), which it never checks
-    against the GLB: made again from the new one when asked for.
+    WebODM's copies of the GLB for its 3D view, which it never checks against the GLB: its smaller copies of a large
+    one (Task.get_safe_textured_model) and, from WebODM 4.1.1, its streamed copy (Task.get_nxt_path, model.nxt),
+    made again from the new one when asked for.
     """
     folder = task.get_task_assets_cache()
     stem = os.path.splitext(GLB)[0] + "-"
+    nxt = os.path.basename(task.get_nxt_path() or "") if hasattr(task, "get_nxt_path") else ""
     try:
         names = os.listdir(folder)
     except OSError:
         return
     for name in names:
-        if name.startswith(stem) and name.endswith(".glb"):
+        if (name.startswith(stem) and name.endswith(".glb")) or (nxt and name == nxt):
             try:
                 os.remove(os.path.join(folder, name))
             except OSError as e:

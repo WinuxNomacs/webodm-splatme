@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The WebODM checkout in dev mode, with this repo's plugin mounted (see dev/compose.yml).
 #   [SM_GPU=auto|1|0] [SM_LICHTFELD=1|0] dev/webodm.sh up | down | logs [service] | ps | <any docker compose command>
-# WebODM 4.1.0: ignored/WebODM, port 8008, livereload 35737, containers sm-webapp, sm-worker, sm-db, sm-broker,
+# WebODM 4.1.1: ignored/WebODM, port 8008, livereload 35737, containers sm-webapp, sm-worker, sm-db, sm-broker,
 # sm-node-odx-1, sm-splat-node (with a GPU; port 3108) and sm-splat-node-lichtfeld (with a GPU unless
 # SM_LICHTFELD=0; port 3109), project and volumes webodm-splatme.
 # The processing node uses the GPU when there is one (SM_GPU=auto, the default: an NVIDIA GPU that nvidia-smi lists
@@ -14,12 +14,12 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 # the tests.
 webodm="$repo/ignored/WebODM" project=webodm-splatme port=8008 livereload=35737
 export SM_PREFIX=sm
-export SM_WEBAPP_IMAGE=webodm/webodm_webapp@sha256:e26e23a669206e4cc84d7950e01f5967b7d50d9ca2cafee975fa4f02d84af84b
+export SM_WEBAPP_IMAGE=webodm/webodm_webapp@sha256:ccdd3d46cbc5b5517d19238ba980642468a668e68532ba1bb0434a1450bc10da
 export SM_DB_IMAGE=webodm/webodm_db@sha256:6d43e32ec24c388c5d5975bf6462d21abd6959af3c43d146a2473c1db4d5019c
 export SM_BROKER_IMAGE=valkey/valkey@sha256:bf09d58e96d6b4524a15396b65b242bbe18beebbcc15a04d8ee75ddac62fae0b
-export SM_NODE_IMAGE=webodm/nodeodx@sha256:f3621054cec0829ff8d94272fa4ec9138621f034135ff9a792fe309bd7d964ad
+export SM_NODE_IMAGE=webodm/nodeodx@sha256:ca50862fccbbf3349a99ae5e7204b60ae2977218e5b9b7d51ca526ba08e46932
 # WebODM's GPU node (webodm/nodeodx:gpu)
-gpu_node_image=webodm/nodeodx@sha256:77e913d50929885678b59cf7c0d82aa04289887a025d0516737e5c0f701bedf3
+gpu_node_image=webodm/nodeodx@sha256:52a248724664aa327eb12e866e7332ae3ab7f5b0d65df3556a4ff0043d349e8c
 case "${SM_GPU:=auto}" in
     auto) if nvidia-smi -L >/dev/null 2>&1 && docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia
           then SM_GPU=1; else SM_GPU=0; fi ;;
