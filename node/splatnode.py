@@ -42,12 +42,15 @@ How it stays up (each has a test in tests/test_splatnode.py that makes the failu
   when the worker has not beaten for HEARTBEAT_LIMIT (Docker does not act on /health's 503 by itself).
 - A job's state is changed only by Node.transition, under the lock, which refuses a change that is not allowed.
   Files are never deleted under the lock: they are moved to trash/ (a rename) and deleted by the worker.
-- A job's saved file that doesn't read is moved to broken/ at start; the node starts all the same. A setting that
-  is not a number, or is too small, is logged and its default used.
+- A job's saved file that doesn't read, or holds a field of a type the node does not read, is moved to broken/ at
+  start; the node starts all the same. A setting that is not a number, or is too small, is logged and its default
+  used.
 - Every request is answered, an unexpected error included (500, or 507 for a full disk). A client that hangs up
   before its answer is sent is logged in one line.
 - /info never waits on nvidia-smi while a job trains (under a training it was seen taking 10 to 31 s, longer than
-  a client waits): it answers with the last reading, which a background thread renews every GPU_REFRESH seconds.
+  a client waits): it answers with the last reading, which a background thread renews every GPU_REFRESH seconds. A
+  job whose start gets no reading trains on its GPU as the last reading names it, and its log says so. A number
+  nvidia-smi can't read for one GPU ([N/A]) is None in the reading, which keeps every GPU.
 - A job's zip is unpacked by the node, between entries checking for a cancel or a stop; a zip that can't be unpacked
   (a damaged entry, a full disk) fails its job with the reason, and the trainer never sees it.
 - A trainer that prints its progress only to a terminal (LichtFeld) is given a pseudo-terminal; one that can't be
@@ -642,11 +645,15 @@ def explain(code, tail, adapter=TRAINERS["opensplat"], cause=""):
     if adapter.out_of_memory.search(tail):
         return "The GPU ran out of memory. Try a smaller image size or fewer gaussians."
     if NO_KERNEL_IMAGE.search(tail):
+        # splatnode.sh upgrade moves an OpenSplat node between its two images (install refuses while one is installed)
+        upgrade = "on the node's machine, run splatnode.sh upgrade (with the node's --name, if it has one), which moves it"
         if VARIANT == "legacy":
-            return ("This GPU is too new for the legacy splat node: reinstall the node with splatnode.sh install "
-                    "--trainer opensplat (or with no --trainer).")
-        return ("This node's image does not run on this GPU. A GTX 10 or older GPU needs the legacy splat node: "
-                "reinstall it with splatnode.sh install --trainer opensplat-legacy.")
+            return f"This GPU is too new for the legacy splat node: {upgrade} to the standard node."
+        if adapter.kind == "lichtfeld":
+            return ("LichtFeld Studio does not run on this GPU. A GTX 10 series GPU needs the legacy splat node: "
+                    "uninstall this node, then install it again with splatnode.sh install --trainer opensplat-legacy.")
+        return (f"This node's image does not run on this GPU. A GTX 10 series GPU needs the legacy splat node: "
+                f"{upgrade} to the legacy node.")
     if DRIVER_TOO_OLD.search(tail):
         return ("This machine's NVIDIA driver is too old for the splat node: update it (560 or later for the legacy "
                 "node, 570 or later for the others).")
@@ -659,26 +666,34 @@ def explain(code, tail, adapter=TRAINERS["opensplat"], cause=""):
 
 def gpu_info():
     """Every GPU the node can use, in nvidia-smi's order: its index, UUID, name, memory in MiB and compute capability
-    ("6.1"; None from an nvidia-smi that can't say); None without nvidia-smi or a GPU."""
+    ("6.1"; None from an nvidia-smi that can't say); None without nvidia-smi or a GPU. A number nvidia-smi can't read
+    for a GPU ("[N/A]") is None; the GPU is kept (tests/nvidia-smi-query.txt is a real answer)."""
+    def number(text):
+        return int(text) if re.fullmatch(r"\d+", text) else None
+
     for fields in ("index,uuid,name,memory.total,memory.used,compute_cap", "index,uuid,name,memory.total,memory.used"):
+        has_cap = fields.endswith("compute_cap")
         try:
             lines = subprocess.run(
                 ["nvidia-smi", "--query-gpu=" + fields, "--format=csv,noheader,nounits"],
                 capture_output=True, text=True, timeout=10, check=True,
             ).stdout.strip().splitlines()
-            gpus = []
-            for line in lines:
-                # A GPU's name may hold a comma: the fields around it are counted from both ends
-                parts = [part.strip() for part in line.split(",")]
-                has_cap = fields.endswith("compute_cap")
-                index, uuid_, *name, total, used = parts[:-1] if has_cap else parts
-                gpus.append({"index": int(index), "uuid": uuid_, "name": ", ".join(name), "memory_total": int(total),
-                             "memory_used": int(used), "compute_cap": parts[-1] if has_cap else None})
-            return gpus or None
         except subprocess.CalledProcessError:
             continue  # an older nvidia-smi refuses compute_cap: asked again without it
-        except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        except (OSError, subprocess.SubprocessError, ValueError):
             return None
+        gpus = []
+        for line in lines:
+            # A GPU's name may hold a comma: the fields around it are counted from both ends
+            parts = [part.strip() for part in line.split(",")]
+            cap = parts.pop() if has_cap and parts else None
+            if len(parts) < 5:
+                continue  # not a GPU's line
+            index, uuid_, *name, total, used = parts
+            gpus.append({"index": number(index), "uuid": uuid_, "name": ", ".join(name), "memory_total": number(total),
+                         "memory_used": number(used),
+                         "compute_cap": cap if cap and re.fullmatch(r"\d+\.\d+", cap) else None})
+        return gpus or None
     return None
 
 
@@ -706,6 +721,29 @@ def pick_gpu(gpus, given=None):
     return fitting[0], "automatic: the first GPU this node's image runs on"
 
 
+def is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def is_time(value):
+    return is_number(value) and value >= 0
+
+
+def is_count(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+# A saved job's fields past its id, state, options and created: whether a value is one the node can use
+JOB_FIELDS = {
+    "progress": is_number, "step": is_count, "trained_steps": is_count,
+    "started": lambda v: v is None or is_time(v), "finished": lambda v: v is None or is_time(v),
+    "size": lambda v: v is None or is_count(v), "resume": lambda v: isinstance(v, bool),
+    "error": lambda v: v is None or isinstance(v, str), "ref": lambda v: v is None or isinstance(v, str),
+    "gpu": lambda v: v is None or isinstance(v, str), "resume_sh": lambda v: v is None or is_count(v),
+    "resume_step": lambda v: v is None or is_count(v), "resume_rewrite": lambda v: isinstance(v, bool),
+}
+
+
 def read_job(path, job_id, adapter=TRAINERS["opensplat"]):
     """A job's saved record, checked; BadJobFile (or OSError, ValueError) when it can't be used."""
     with open(path) as f:
@@ -716,12 +754,24 @@ def read_job(path, job_id, adapter=TRAINERS["opensplat"]):
         raise BadJobFile("not a job record")
     if not isinstance(job.get("options"), dict) or set(job["options"]) - adapter.options.keys():
         raise BadJobFile("its options are not ones the node knows")
-    if not isinstance(job.get("created"), (int, float)):
+    if not is_time(job.get("created")):
         raise BadJobFile("it has no creation time")
+    for name, value in job["options"].items():
+        kind = adapter.options[name][1]
+        if kind in (bool, str):
+            fits = isinstance(value, kind)
+        else:
+            fits = is_number(value) and (kind is float or is_count(value))
+        if not fits:
+            raise BadJobFile(f"its option {name} is not a {kind.__name__}")
     job.pop("canceling", None)  # an internal flag that 0.2.1 and earlier saved
     for name, default in (("progress", 0), ("step", 0), ("started", None), ("finished", None), ("error", None),
                           ("size", None), ("resume", False), ("ref", None)):
         job.setdefault(name, default)
+    # The fields the node reads, of the type it reads them as: one that is not would stop the queue (expire, sorting)
+    for name, fits in JOB_FIELDS.items():
+        if name in job and not fits(job[name]):
+            raise BadJobFile(f"its {name} is not what the node reads")
     return job
 
 
@@ -1104,20 +1154,22 @@ class Node:
         # cause: CUDA's line that says why it failed, kept apart: the stack trace after it outgrows the tail
         output = {"tail": b"", "last": time.monotonic(), "cause": b""}
         code = None
-        with open(os.path.join(folder, "log.txt"), "wb") as log_file:
-            why = self.unpack(job_id, log_file)
-            if why is None and job.get("resume"):
-                why = self.adapter.prepare(folder, job, self.beat)
-            if why is None:
-                why = self.interrupted(job_id)  # canceled, or the node stopping, while it unpacked or rewrote
-            if why is None:
-                output["last"] = time.monotonic()
-                why, code = self.train(job_id, job, folder, log_file, output)
-            if why is None and code == 0:
-                why = self.adapter.collect(folder)
+        try:
+            with open(os.path.join(folder, "log.txt"), "wb") as log_file:
+                why = self.unpack(job_id, log_file)
+                if why is None and job.get("resume"):
+                    why = self.adapter.prepare(folder, job, self.beat)
+                if why is None:
+                    why = self.interrupted(job_id)  # canceled, or the node stopping, while it unpacked or rewrote
+                if why is None:
+                    output["last"] = time.monotonic()
+                    why, code = self.train(job_id, job, folder, log_file, output)
+                if why is None and code == 0:
+                    why = self.adapter.collect(folder)
+        finally:
+            self.job_gpu = None  # however the job ends: a trainer that could not start included
         with self.lock:
             self.process = None
-            self.job_gpu = None
             if why == CANCELED:
                 self.finish_job(job_id, CANCELED)
             elif why is not None:
@@ -1133,10 +1185,18 @@ class Node:
         CUDA_VISIBLE_DEVICES names the job's GPU (pick_gpu), and the job's log says which and why."""
         env = self.adapter.environment(folder)
         try:
-            gpus = gpu_info() or []
-        except Exception:  # noqa: BLE001 (no reading: the trainer finds its GPU itself, as with one)
+            gpus = gpu_info()
+        except Exception:  # noqa: BLE001 (no reading: the last one, as when nvidia-smi answers nothing)
             log("Reading the GPUs failed:\n" + traceback.format_exc())
-            gpus = []
+            gpus = None
+        if gpus is None:
+            # nvidia-smi timed out or failed (it is slow under load): the node's last reading still names the GPUs
+            with self.gpu_lock:
+                gpus = self.gpu
+            if not gpus:
+                note(log_file, "nvidia-smi gave no reading of the GPUs: the trainer finds its GPU itself")
+                return env
+            note(log_file, "nvidia-smi gave no reading of the GPUs: the node's last reading is used")
         self.job_gpu = None
         if len(gpus) < 2:
             return env
