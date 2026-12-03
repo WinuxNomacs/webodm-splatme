@@ -3,7 +3,7 @@
 The plugin's versions (`splatme/manifest.json`). The splat node has its own version (`node/splatnode.py`), named
 where a release needs a newer one.
 
-## Unreleased
+## 0.6.0 (2026-12-02)
 
 Clone Patch on the splats and on the 3D model, GTX 10 series GPUs, and several GPUs on one machine. Works on WebODM
 4.0.0 and later again, and tested on 4.1.1. Needs splat node 0.3.1 for GTX 10 GPUs and for choosing a GPU on a
