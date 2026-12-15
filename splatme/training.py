@@ -1798,7 +1798,10 @@ def follow_job(task_id, run, node, node_job, memory):
 def convert(trained, model):
     """The trainer's .ply as the .rad WebODM's viewer shows, as WebODM's own import makes it (process_splats)."""
     if shutil.which("splat-tools") is None:
-        raise TrainingError("WebODM's splat-tools is not available, so the trained model cannot be converted.")
+        raise TrainingError(
+            "WebODM's splat-tools is not available, so the trained model cannot be converted. On WebODM's Windows app it "
+            "is added by hand: https://winuxnomacs.github.io/webodm-splatme/windows/"
+        )
     try:
         p = subprocess.run(
             ["splat-tools", "--quality", "-o", model, trained], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
