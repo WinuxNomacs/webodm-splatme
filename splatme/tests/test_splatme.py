@@ -4096,6 +4096,17 @@ class TestMeasure(BootTestCase):
         self.assertFalse(res.data["snapped"])
         self.assertEqual(res.data["reason"], "This task has no point cloud to measure on.")
 
+    def test_a_pdal_that_fails_but_exits_0_is_a_failure_not_an_empty_cloud(self):
+        # As the pdal.bat of WebODM's Windows app; a read without points still prints the header
+        for out, fails in ((b"", True), (b'"X","Y","Z"\n', False)):
+            done = subprocess.CompletedProcess([], 0, out, b"PDAL: Could not read file")
+            with mock.patch.object(measure.subprocess, "run", return_value=done):
+                if fails:
+                    with self.assertRaisesRegex(OSError, "Could not read file"):
+                        measure.read_box("ept.json", (0, 0, 0), (1, 1, 1))
+                else:
+                    self.assertEqual(len(measure.read_box("ept.json", (0, 0, 0), (1, 1, 1))), 0)
+
     def test_a_point_cloud_pdal_cannot_read_keeps_the_hit_and_says_so(self):
         self.with_cloud(self.task)
         with mock.patch.object(measure, "read_box", side_effect=subprocess.TimeoutExpired("pdal", measure.READ_WAIT)):

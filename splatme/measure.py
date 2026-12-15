@@ -52,11 +52,13 @@ def vector(text, what):
 def read_box(path, low, high):
     """The cloud's points in a box (projected coordinates) as an array of rows x, y, z."""
     bounds = f"([{low[0]:.3f},{high[0]:.3f}],[{low[1]:.3f},{high[1]:.3f}],[{low[2]:.3f},{high[2]:.3f}])"
-    command = [shutil.which("pdal") or "pdal", "translate", "ept://" + path, "STDOUT", "--writer", "writers.text",
+    # The path as it is: PDAL knows an ept.json by its name, and on WebODM's Windows app reads ept://C:... as a file name
+    command = [shutil.which("pdal") or "pdal", "translate", path, "STDOUT", "--writer", "writers.text",
                f"--readers.ept.bounds={bounds}", "--writers.text.order=X,Y,Z",
                "--writers.text.keep_unspecified=false"]  # fmt: skip
     done = subprocess.run(command, capture_output=True, timeout=READ_WAIT, check=False)
-    if done.returncode != 0:
+    # A read without points still writes the header; the Windows app's pdal.bat answers 0 when PDAL failed
+    if done.returncode != 0 or not done.stdout.strip():
         raise OSError(f"PDAL failed: {done.stderr.decode('utf-8', 'replace')[-300:].strip()}")
     lines = done.stdout.decode("ascii", "replace").splitlines()[1:]  # the header: "X","Y","Z"
     if not lines:
