@@ -5,7 +5,7 @@ This page sets up SplatMe on WebODM's native Windows app (the installer from
 in Docker, on Windows or elsewhere, follow [Getting Started](getting-started.md) instead.
 
 **This is experimental**: the app lacks some of the programs SplatMe uses, so one is added by hand (step 4) and
-[some features don't work](#what-does-not-work).
+[one feature does not work](#what-does-not-work).
 
 ## 1. Check What You Need
 
