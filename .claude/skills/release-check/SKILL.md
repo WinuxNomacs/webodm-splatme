@@ -28,6 +28,9 @@ how to do a step by hand.
 ## 1. What is tested
 
 - `dist/splatme-X.Y.Z.zip` from `dev/build-zip.sh HEAD X.Y.Z`, and its SHA-256.
+- The Windows zip (`dev/build-zip.sh --windows HEAD X.Y.Z`): it holds the same files plus `public/build`. When `splatme/`
+  changed since the last release, it is also installed in WebODM's Windows app and a Draft trained there, as
+  `docs/windows.md` says (the app is the user's: ask them to open and restart it).
 - A node image from that commit's `node/`, tagged `splatme-node:relcheck` (`docker build -t splatme-node:relcheck
   node`; never rebuild `splatme-node:dev`, the dev stack's). Confirm it holds the commit's `splatnode.py`
   (`docker run --rm --entrypoint cat splatme-node:relcheck /opt/splatnode/splatnode.py | cmp - node/splatnode.py`).

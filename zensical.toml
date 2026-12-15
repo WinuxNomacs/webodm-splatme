@@ -14,6 +14,7 @@ strict = true
 nav = [
   { "Home" = "index.md" },
   { "Getting Started" = "getting-started.md" },
+  { "WebODM's Windows App" = "windows.md" },
   { "Install, Upgrade, Uninstall" = "install.md" },
   { "Using SplatMe" = "using.md" },
   { "Editing Splats" = "editing.md" },

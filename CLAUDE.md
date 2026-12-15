@@ -29,8 +29,10 @@ it short; edit in place.
   Ruff targets py314. SplatMe supports WebODM 4.0.0 and later. `webodmMinVersion` is raised only when SplatMe's code needs a newer WebODM than 4.0.0, and stays
   there until code needs more; otherwise SplatMe is taken to work on any 4.x. Development and each release are tested
   on WebODM's latest 4.x release (the dev stack's pin). A user with a problem is asked to update WebODM and SplatMe
-  to their latest releases first. The native Windows app is not supported (it has no `splat-tools` and cannot build a plugin's
-  page scripts); 3.3.2 is not supported yet.
+  to their latest releases first. WebODM's native Windows app is supported as experimental,
+  with the node in Docker Desktop (`docs/windows.md`): it has no webpack (hence `splatme-<version>-windows.zip`,
+  `dev/build-zip.sh --windows`), no Node.js (no Update the Model on the 3D model), no `splat-tools` until the user adds
+  it, and no Unix modules: `fcntl` and the like are never imported at a module's top level; 3.3.2 is not supported yet.
 - **WebODM's own splat code is reused, not copied**: the export (`app/splats.py`, `prepare_export`), the
   conversion (`splat-tools`, run as `worker/tasks.py`'s `process_splats` runs it, on the `.ply` the trainer writes) and the asset (`splats.rad`,
   `assets/splats/model.rad`), which the 3D view, the download and the share links already serve. The plugin adds
@@ -103,7 +105,7 @@ it short; edit in place.
   are fixed before the tag. Then the `release-check` skill rehearses an existing user's upgrade on a throwaway
   WebODM (the last release installed, upgraded to the new zip and node), run again if shipped code changes after.
 - **Never push and never tag.** `.github/workflows/release.yml` runs only for a pushed `v*` tag (which must be
-  the manifest's version) or by hand: it attaches `splatme-<version>.zip` (built by `dev/build-zip.sh`) and
+  the manifest's version) or by hand: it attaches `splatme-<version>.zip` and `splatme-<version>-windows.zip` (built by `dev/build-zip.sh --windows`) and
   `node/splatnode.sh` (which the docs fetch from `releases/latest`) to a GitHub release, and pushes the node's three images, `ghcr.io/winuxnomacs/splatme-node` (OpenSplat), `splatme-node-legacy` (its
   `legacy.args` build) and `splatme-node-lichtfeld` (a matrix in one job, each pushed under `run-<run id>`; once all
   are built the `publish` job checks each pulls without a login, then gives them the node's own version and `latest`: a new package may start private on ghcr.io;

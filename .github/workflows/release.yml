@@ -45,16 +45,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false  # nothing pushes with git (gh release uses GH_TOKEN)
-      - name: Build the zip
+      - name: Build the zips
         run: |
           # A tag's version must be the manifest's
           version=""
           if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; fi
-          dev/build-zip.sh HEAD "$version"
-          zip="$(basename dist/splatme-*.zip)"
-          echo "zip=$zip" >> "$GITHUB_ENV"
-          echo "### $zip" >> "$GITHUB_STEP_SUMMARY"
-          echo "sha256 \`$(cut -d' ' -f1 "dist/$zip.sha256")\`" >> "$GITHUB_STEP_SUMMARY"
+          # Two zips: WebODM's, and the one for its Windows app (with the pages' scripts built in WebODM's image)
+          dev/build-zip.sh --windows HEAD "$version"
+          for zip in dist/splatme-*.zip; do
+            echo "### $(basename "$zip")" >> "$GITHUB_STEP_SUMMARY"
+            echo "sha256 \`$(cut -d' ' -f1 "$zip.sha256")\`" >> "$GITHUB_STEP_SUMMARY"
+          done
       - name: Create the GitHub release
         if: github.ref_type == 'tag'
         env:
@@ -63,9 +64,9 @@ jobs:
           # The node's script too: the docs fetch it from releases/latest, never from main. A run again for the
           # same tag replaces the release's files.
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "dist/$zip" "dist/$zip.sha256" node/splatnode.sh --clobber
+            gh release upload "$GITHUB_REF_NAME" dist/splatme-*.zip dist/splatme-*.zip.sha256 node/splatnode.sh --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "dist/$zip" "dist/$zip.sha256" node/splatnode.sh \
+            gh release create "$GITHUB_REF_NAME" dist/splatme-*.zip dist/splatme-*.zip.sha256 node/splatnode.sh \
               --verify-tag --title "SplatMe ${GITHUB_REF_NAME#v}" --generate-notes
           fi
 

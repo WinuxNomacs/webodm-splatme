@@ -8,6 +8,8 @@ the node to SplatMe again (after installing SplatMe, or reinstalling WebODM, who
 `connect --webodm <container>` connects a node installed `--standalone` to a WebODM on the same machine, after
 asking, as the node then listens on that machine only (`--force` does not ask).
 
+**For WebODM's native Windows app**, the node runs in Docker Desktop: [WebODM's Windows App](windows.md).
+
 **Without the script**, from a checkout: `SPLATNODE_TOKEN=<a secret> docker compose -f node/compose.yml up -d`
 runs OpenSplat's node (`--build` compiles the image instead: it downloads libtorch and compiles
 [OpenSplat](https://github.com/WebODM/OpenSplat) v1.2.2 for CUDA 12.8, for GTX 16 and RTX 20 to RTX 50 series, and

@@ -62,8 +62,8 @@ Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix
    `NOTICE`, if its v2.7.1 tag has one) from that tag, pinned by checksum, into `/opt/libtorch/`; The Splat
    Node's Licences and Source table names it. Needs a new node `VERSION` once 0.3.0 is published, and a rebuild
    (about 30 minutes) to check it.
-6. Proposed, to decide later (asked 2026-11-26): SplatMe on WebODM's native Windows app, the user leaning toward
-   a native splat node (the larger lift) over the app with the Docker node; to discuss when it is time. See
+6. Proposed, to decide later (asked 2026-11-26): a native splat node for WebODM's Windows app, without Docker (the
+   larger lift, the user's leaning). The app with the Docker node is built (see Done, 2026-12-15). See
    "27. Native Windows support (proposed, to decide later)".
 
 **Dropped**
@@ -79,8 +79,8 @@ Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix
   training options (dropped)".
   Except `--densify-until`, asked for on 2026-11-21 as Grow Until (built, see "11. Grow Until (built)").
 
-- Native Windows app (2026-11-15, the user's decision after checking their native install; proposed again
-  2026-11-26, Later 6 and section 27): WebODM's native
+- Native Windows app (2026-11-15, the user's decision after checking their native install; since built with the
+  Docker node, 2026-12-15, see Done): WebODM's native
   app is not ready for it. It ships no `splat-tools` (WebODM's own Splats import cannot convert there either)
   and no Node or webpack to build a plugin's page scripts. SplatMe supports Docker installs of WebODM only. See
   "Native Windows app (dropped)".
@@ -92,6 +92,9 @@ Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix
 
 **Done**
 
+- SplatMe on WebODM's native Windows app, with the splat node in Docker Desktop (asked and built 2026-12-15, branch
+  `windows-app`): the walkthrough `docs/windows.md`, `dev/build-zip.sh --windows` and its zip in the release, and the
+  fixes it needed (tests in `test_splatme.py`). Unreleased. See "27. Native Windows support", B.
 - Release 0.6.0 (released 2026-12-02): Clone Patch on the splats and the model, the legacy node for GTX 10, several
   GPUs; node 0.3.1; WebODM 4.0.0 or later, tested on 4.1.1. Run by hand 47009225336 built the three images (the
   legacy one on a runner for the first time); tag `v0.6.0` on bbcae46, Release run 47020168361 succeeded (the zip,
@@ -5176,7 +5179,17 @@ open decisions).
 - Release: Windows builds of each trainer in GitHub Actions (the repo is public, so the minutes are free; CUDA and
   libtorch builds are long and large), two builds per trainer upgrade.
 
-**B. The smaller lift: the Windows app with the Docker node** (the gaps from the 2026-11-15 check):
+**B, built 2026-12-15** (branch `windows-app`), the user choosing a walkthrough plus a small fix: a separate Windows
+zip (the normal zip with built scripts would give WebODM 4.0.x users 4.1.1's New Task panel), and `splat-tools.exe`
+(Splat-Tools v1.0.3, WebODM's version) added by the user to `apps\python314\Scripts`, as the app's PATH is only that
+folder and `apps\python314`. Checked on WebODM 4.1.0's app: the walkthrough's steps, a Draft trained and shown, Cancel,
+Crop to Boundary, box and floater edits applied, the download, Measure's snap and Volume, the sky model. Found and
+fixed there: `fcntl` at `training.py`'s top stopped the plugin from loading (0.6.0 has it), PDAL refused `ept://C:\`
+while its `.bat` answered 0, and Update the Model on the 3D model failed without saying that Node.js is missing (it
+still needs it). Docker Desktop's "ports are not available" when the node's bind changes: the node is stopped first.
+Not tried there: LichtFeld Studio's node, continuing a training, New Task With Splats, a WebODM update.
+
+**B as it was proposed: the Windows app with the Docker node** (the gaps from the 2026-11-15 check):
 
 - No `splat-tools` on the app (`training.py`, its `splat-tools` check): the node converts (the Linux `splat-tools` in
   the node images, `model.rad` returned too). Splat-Tools v1.0.3 has a Windows build

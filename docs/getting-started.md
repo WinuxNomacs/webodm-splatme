@@ -8,7 +8,8 @@ with a terminal on WebODM's machine, and on the GPU machine if that is another o
 
 ### 1. Check What You Need
 
-- **WebODM 4.0.0 or later, running in Docker** (with `./webodm.sh`). SplatMe is tested on WebODM's latest release: if
+- **WebODM 4.0.0 or later, running in Docker** (with `./webodm.sh`). For WebODM's native Windows app, follow
+  [its own steps](windows.md) instead. SplatMe is tested on WebODM's latest release: if
   something goes wrong, update WebODM and SplatMe to their latest releases first.
 - **A machine with an NVIDIA GPU** (GTX 10, GTX 16 or RTX 20 to RTX 50 series): WebODM's machine or another one. It needs
   the GPU's driver (570 or later; 560 or later for a GTX 10), Docker with Docker Compose v2, and the

@@ -1,6 +1,6 @@
 # Install, Upgrade, Uninstall
 
-The reference for each. [Getting Started](getting-started.md) walks through a fresh install and an upgrade step by step, with what to expect.
+The reference for each. [Getting Started](getting-started.md) walks through a fresh install and an upgrade step by step, with what to expect. WebODM's native Windows app has [its own steps](windows.md).
 
 ## Install
 

@@ -2,6 +2,7 @@
 Tests of the SplatMe plugin: it registers, and it trains a task's splats through a splat node (a stand-in
 here, tests/fake_node.py; WebODM's tests run a worker's job inside the request that starts it).
 """
+import ast
 import fcntl
 import io
 import json
@@ -3187,6 +3188,25 @@ class TestSplatMe(BootTestCase):
         training.removed(task.id)
         self.assertFalse(os.path.exists(training.download_dir(task.id)))
 
+    def test_the_plugin_loads_without_the_modules_windows_lacks(self):
+        # WebODM's Windows app: an import of one of these at a module's top level stops the whole plugin there
+        unix_only = {"fcntl", "grp", "pty", "pwd", "resource", "termios"}
+        folder = os.path.dirname(training.__file__)
+        for name in (n for n in os.listdir(folder) if n.endswith(".py")):
+            with open(os.path.join(folder, name)) as f:
+                tree = ast.parse(f.read())
+            for node in tree.body:
+                names = [a.name for a in node.names] if isinstance(node, ast.Import) else []
+                names += [node.module] if isinstance(node, ast.ImportFrom) else []
+                self.assertFalse(unix_only & set(names), name)
+
+    def test_updating_the_model_without_node_says_so(self):
+        task, _, _ = self.trained_task()
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(meshes, "node_command", lambda: ["no-such-node"]), \
+                mock.patch.object(meshes, "original", lambda task, name: name), \
+                self.assertRaisesRegex(meshes.ModelError, "has no Node.js"):
+            meshes.make_model(str(task.id), "run", task, [], work)
+
     def test_an_apply_that_waits_in_the_workers_queue_is_queued_again_not_failed(self):
         task, _, _ = self.trained_task()
         long_ago = time.time() - training.STALE - 1
@@ -4075,6 +4095,17 @@ class TestMeasure(BootTestCase):
         self.assertEqual(res.status_code, 200)
         self.assertFalse(res.data["snapped"])
         self.assertEqual(res.data["reason"], "This task has no point cloud to measure on.")
+
+    def test_a_pdal_that_fails_but_exits_0_is_a_failure_not_an_empty_cloud(self):
+        # As the pdal.bat of WebODM's Windows app; a read without points still prints the header
+        for out, fails in ((b"", True), (b'"X","Y","Z"\n', False)):
+            done = subprocess.CompletedProcess([], 0, out, b"PDAL: Could not read file")
+            with mock.patch.object(measure.subprocess, "run", return_value=done):
+                if fails:
+                    with self.assertRaisesRegex(OSError, "Could not read file"):
+                        measure.read_box("ept.json", (0, 0, 0), (1, 1, 1))
+                else:
+                    self.assertEqual(len(measure.read_box("ept.json", (0, 0, 0), (1, 1, 1))), 0)
 
     def test_a_point_cloud_pdal_cannot_read_keeps_the_hit_and_says_so(self):
         self.with_cloud(self.task)
