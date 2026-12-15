@@ -20,8 +20,8 @@ and ideas go in the repository's [issues](https://github.com/WinuxNomacs/webodm-
 
 ## Requirements
 
-- **WebODM 4.0.0 or later, installed with Docker**. WebODM's
-  native Windows app is not supported. On an older WebODM, **Load Plugin (.zip)** says SplatMe was installed but
+- **WebODM 4.0.0 or later, installed with Docker**. [WebODM's native Windows app](windows.md) has steps of its own and
+  is experimental. On an older WebODM, **Load Plugin (.zip)** says SplatMe was installed but
   WebODM then does not show it (and refuses it as already there): update WebODM first.
 - **An NVIDIA GPU that Docker can use**, for the training container (the "splat node"), on WebODM's machine or
   another one: GTX 10, GTX 16 or RTX 20 to RTX 50 series, its driver, Docker with Docker Compose v2, and the
@@ -30,6 +30,7 @@ and ideas go in the repository's [issues](https://github.com/WinuxNomacs/webodm-
 ## Where to Go Next
 
 - **[Getting Started](getting-started.md)**: a fresh install from start to a first trained model, and an upgrade.
+- [WebODM's Windows App](windows.md): the same on WebODM's native Windows app, with the splat node in Docker Desktop.
 - [Install, Upgrade, Uninstall](install.md): the reference for each, and what an uninstall leaves.
 - [Using SplatMe](using.md): training, its options, following a training, and training automatically.
 - [Editing Splats](editing.md): cropping a trained model, removing floaters, copying good patches over bad ones,
