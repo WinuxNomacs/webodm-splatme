@@ -19,6 +19,7 @@ from app.geoutils import get_rtc_offset
 
 logger = logging.getLogger("app.logger")
 
+WINDOWS = os.name == "nt"  # WebODM's native Windows app
 READ_WAIT = 15  # seconds PDAL may take to read the box
 MIN_WINDOW = 0.25  # metres: how far before or behind the pick a point may lie (a splat's edge is before the surface)
 WINDOW_RADII = 4  # the window is at least this many radii
@@ -56,11 +57,20 @@ def read_box(path, low, high):
     command = [shutil.which("pdal") or "pdal", "translate", path, "STDOUT", "--writer", "writers.text",
                f"--readers.ept.bounds={bounds}", "--writers.text.order=X,Y,Z",
                "--writers.text.keep_unspecified=false"]  # fmt: skip
-    done = subprocess.run(command, capture_output=True, timeout=READ_WAIT, check=False)
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        out, err = process.communicate(timeout=READ_WAIT)
+    except subprocess.TimeoutExpired:
+        if WINDOWS:  # pdal there is a .bat: killed alone, it leaves the PDAL it started, and communicate waits for that
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, check=False)
+        else:
+            process.kill()
+        process.communicate()
+        raise
     # A read without points still writes the header; the Windows app's pdal.bat answers 0 when PDAL failed
-    if done.returncode != 0 or not done.stdout.strip():
-        raise OSError(f"PDAL failed: {done.stderr.decode('utf-8', 'replace')[-300:].strip()}")
-    lines = done.stdout.decode("ascii", "replace").splitlines()[1:]  # the header: "X","Y","Z"
+    if process.returncode != 0 or not out.strip():
+        raise OSError(f"PDAL failed: {err.decode('utf-8', 'replace')[-300:].strip()}")
+    lines = out.decode("ascii", "replace").splitlines()[1:]  # the header: "X","Y","Z"
     if not lines:
         return np.empty((0, 3))
     return np.array([[float(v) for v in line.split(",")[:3]] for line in lines if line.strip()]).reshape(-1, 3)
