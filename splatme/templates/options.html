@@ -334,12 +334,18 @@ shared (the admin page) the administrators', for users who saved none, which onl
     steps.addEventListener("input", qualityOfSteps);
     grow.addEventListener("input", showHint);
 
-    function save(button, values){
+    function load(){
+        $.getJSON(API + "?ranges=1").done(function(data){ show(data); }).fail(function(xhr){
+            state.innerHTML = "";
+            state.appendChild(box("danger", "fa fa-exclamation-triangle", reason(xhr)));
+        });
+    }
+    function save(button, values, address){
         saved.style.display = "none";
         error.textContent = "";
         button.disabled = true;
         $.ajax({
-            url: API, type: "POST", contentType: "application/json",
+            url: address || API, type: "POST", contentType: "application/json",
             headers: {"X-CSRFToken": "{{ csrf_token }}"},
             data: JSON.stringify(values)
         }).done(function(data){
@@ -362,7 +368,7 @@ shared (the admin page) the administrators', for users who saved none, which onl
             exposure_correction: has("exposure_correction") && exposure.checked !== exposureDefault(strategy.value) ? exposure.checked : "",
             ignore_sky: masks() && sky.checked, crop: crop.checked, palette: palette.value});
     });
-    reset.addEventListener("click", function(){ save(reset, {reset: true}); });
+    reset.addEventListener("click", function(){ save(reset, {reset: true}, API + "?ranges=1"); });  // with the trainer of the node it goes back to
 
     // Splat Node changed: that node's trainer, and the options saved for it. Until it answers Save waits (it would
     // file the previous trainer's options under this one); a failure goes back to the node before
@@ -397,11 +403,10 @@ shared (the admin page) the administrators', for users who saved none, which onl
     document.addEventListener("splatme-nodes", function(e){
         var chosen = nodeSelect.value;
         nodes = e.detail || [];
-        if (current) showNodes(nodes.some(function(n){ return n.id === chosen; }) ? chosen : current.node);
+        if (!current) return;
+        if (!chosen || nodes.some(function(n){ return n.id === chosen; })) showNodes(chosen || current.node);
+        else load();  // the chosen one was removed: the options are those of the node now chosen
     });
-    $.getJSON(API + "?ranges=1").done(function(data){ show(data); }).fail(function(xhr){
-        state.innerHTML = "";
-        state.appendChild(box("danger", "fa fa-exclamation-triangle", reason(xhr)));
-    });
+    load();
 })();
 </script>

@@ -1711,12 +1711,13 @@ function clonePatch(surface, state, edit){
             state.clones.push([{op: "clone", source: plane.point, sourceNormal: plane.normal, patch, feather: PATCH_FEATHER,
                 spin: copy.turn || 0, anchor: copy.at, normal}, Int32Array.from(retexture)]);
         }
-        state.copies.push({faces: selection.faces, positions: copyPositions, kept: keepCopy});
+        state.copies.push({faces: selection.faces, positions: copyPositions, kept: keepCopy, placed: keepCopy.slice()});
     }
 }
 
 // The copies' triangles a later edit removes or puts back (a shape, the brush's Remove and Restore): the others
-// (moving, smoothing) leave copies as they are
+// (moving, smoothing) leave copies as they are. Put back is only what the copy placed: a Fill leaves out what would
+// lie on the surface already there. The brush takes what faces its view, as on the surface (strokeFaces).
 function editCopies(state, edit, applyShape){
     for (const copy of state.copies){
         const count = copy.faces.length, p = copy.positions;
@@ -1728,10 +1729,18 @@ function editCopies(state, edit, applyShape){
         }
         if (edit.type === "paint"){
             for (const stroke of edit.strokes){
-                const r2 = stroke.radius * stroke.radius;
-                for (let t = 0; t < count; t++) if (stroke2(stroke, xs[t], ys[t], zs[t]) <= r2) copy.kept[t] = edit.op === "restore" ? 1 : 0;
+                const r2 = stroke.radius * stroke.radius, [vx, vy, vz] = stroke.view;
+                for (let t = 0; t < count; t++){
+                    if (stroke2(stroke, xs[t], ys[t], zs[t]) > r2) continue;
+                    const i = 9 * t;
+                    const ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2];
+                    const wx = p[i + 6] - p[i], wy = p[i + 7] - p[i + 1], wz = p[i + 8] - p[i + 2];
+                    if ((uy * wz - uz * wy) * vx + (uz * wx - ux * wz) * vy + (ux * wy - uy * wx) * vz <= 0) continue;  // faces away
+                    copy.kept[t] = edit.op === "restore" ? 1 : 0;
+                }
             }
         } else applyShape(xs, ys, zs, edit, copy.kept, null);
+        for (let t = 0; t < count; t++) if (!copy.placed[t]) copy.kept[t] = 0;
     }
 }
 

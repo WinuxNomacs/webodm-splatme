@@ -2,6 +2,7 @@ import React from 'React';
 import PropTypes from 'prop-types';
 import { _ } from 'webodm/classes/gettext';
 import { request, downloadUrl } from './api';
+import { GATEWAY_STATUSES } from './taskUpload';
 import { newBox, cleanRing, editLabel, sizeText, applyText, modelText, MAX_HOLE, MAX_FLOATING, newHistory, recordChange, undoChange, redoChange, floatersStrength, addStroke, colourEdit, colourText, newColour, LARGE_MODEL, MAX_EDITS, STRENGTHS, BRUSH_SIZES, COLOURS,
     newCloneSource, MAX_SPLAT_COPIES, MAX_SOURCE_SPLATS, MAX_COPIED_SPLATS } from './editShapes';
 import SizeField from './SizeField';
@@ -166,7 +167,11 @@ class EditorPanel extends React.Component {
             if (this.state.floaters || this.state.floatersError) this.setState({floaters: null, floatersError: null});
             return;
         }
-        if (!this.state.loaded || (this.state.floaters && this.state.floaters.strength === strength)) return;
+        if (!this.state.loaded) return;
+        if (this.state.floaters && this.state.floaters.strength === strength){
+            if (this.state.floatersError) this.setState({floatersError: null});  // another strength's
+            return;
+        }
         if (!this.floaters[strength]){
             this.floaters[strength] = request("GET", "task/" + this.props.taskId + "/floaters?strength=" + strength);
             this.floaters[strength].catch(() => { delete this.floaters[strength]; });  // asked again on the next change
@@ -176,9 +181,7 @@ class EditorPanel extends React.Component {
             const count = this.viewer.setFloaters(found.removed);
             this.setState({floaters: {strength, count}, floatersError: null});
         }).catch(e => {
-            // The server's reason says what failed; a request that never got there does not
-            const text = e.status ? e.message : _("The floaters could not be found:") + " " + e.message;
-            if (this._mounted && floatersStrength(this.state.edits) === strength) this.setState({floatersError: text});
+            if (this._mounted && floatersStrength(this.state.edits) === strength) this.setState({floatersError: e.message});
         });
     }
 
@@ -961,8 +964,9 @@ class EditorPanel extends React.Component {
                 else this.refresh();
             }).catch(e => {
                 if (!this._mounted) return;
-                if (e.status) this.setState({applyError: e.message});  // the session ended, the task is gone
-                else this.poll();  // WebODM restarting: look again
+                // The session ended, the task is gone; else WebODM is restarting (its proxy may answer for it): look again
+                if (e.status && GATEWAY_STATUSES.indexOf(e.status) < 0) this.setState({applyError: e.message});
+                else this.poll();
             });
         }, POLL);
     }
@@ -1030,6 +1034,19 @@ class EditorPanel extends React.Component {
         );
     }
 
+    // Whether no copy of a splats Clone Patch may be placed: its box takes nothing or too much, or it has all it may
+    cannotCopy(index, edit){
+        const state = this.cloneState(index);
+        return !state || !state.splats || state.tooBig || edit.copies.length >= MAX_SPLAT_COPIES;
+    }
+
+    // What of a Clone Patch Update the Model would refuse, or null
+    cloneProblem(state){
+        if (!state) return null;
+        return state.tooBig ? _("The box holds more than") + " " + MAX_SOURCE_SPLATS.toLocaleString("en-US") + " " + _("splats: make it smaller.") :
+            state.tooMany ? _("The copies add more than") + " " + MAX_COPIED_SPLATS.toLocaleString("en-US") + " " + _("splats: Update the Model would refuse them.") : null;
+    }
+
     // A Clone Patch on the splats picked in the list: its source box's handles and fields, what it takes, Place Copies
     renderCloneFields(index, edit){
         const state = this.cloneState(index);
@@ -1044,7 +1061,7 @@ class EditorPanel extends React.Component {
                         _("It copies") + " " + splats.toLocaleString("en-US") + " " + (splats === 1 ? _("splat") : _("splats")) + "."}
                     {state && state.tooMany ? " " + _("The copies add more than") + " " + MAX_COPIED_SPLATS.toLocaleString("en-US") + " " + _("splats: Update the Model would refuse them.") : ""}
                 </p>
-                <button type="button" className="btn btn-sm btn-primary" disabled={!splats || (state && state.tooBig) || edit.copies.length >= MAX_SPLAT_COPIES}
+                <button type="button" className="btn btn-sm btn-primary" disabled={this.cannotCopy(index, edit)}
                         onClick={() => this.startCopying(index)}>
                     <i className="fa fa-clone fa-fw"></i> {edit.copies.length ? _("Place More Copies") : _("Place Copies")}
                 </button>
@@ -1057,6 +1074,7 @@ class EditorPanel extends React.Component {
         const { mode, turn, raise, full, index } = this.state.copying;
         const edit = this.state.edits[index];
         const copies = edit ? edit.copies.length : 0;
+        const problem = this.cloneProblem(this.cloneState(index));
         return (
             <div className="alert alert-info splatme-editor-drawing splatme-editor-patch">
                 <div className="btn-group btn-group-sm splatme-editor-brush-mode" role="group" aria-label={_("What a copy does")}>
@@ -1068,6 +1086,7 @@ class EditorPanel extends React.Component {
                 <p>{_("Move the pointer over the splats: the copy follows it. Click or tap to place it; the wheel or the buttons below turn it, Up and Down or the arrows raise and lower it. Drag turns the view, right-drag moves it, Shift+wheel zooms.")}</p>
                 <p className="splatme-editor-patch-state">{_("Turn")}: {turn}°, {_("Height")}: {raise >= 0 ? "+" : ""}{Math.round(raise * 100)} cm. {copies === 1 ? _("1 copy placed.") : copies + " " + _("copies placed.")}</p>
                 {this.renderNudges()}
+                {problem ? <p className="text-warning">{problem}</p> : ""}
                 {full ? <p className="text-warning">{full === "task" ? _("A task holds at most 200 copies in all.") :
                     _("An edit holds at most 50 copies: press Done, then start another.")}</p> : ""}
                 <div className="splatme-editor-drawing-actions">
@@ -1109,6 +1128,7 @@ class EditorPanel extends React.Component {
                         <p className="splatme-editor-patch-state">{_("Turn")}: {turn}°, {_("Height")}: {raise >= 0 ? "+" : ""}{Math.round(raise * 100)} cm. {copies === 1 ? _("1 copy placed.") : copies + " " + _("copies placed.")}</p>
                         {this.renderNudges()}
                         {full ? <p className="text-warning">{_("An edit holds at most 50 copies: press Done, then start another.")}</p> : ""}
+                        {patchError || tooMany ? <p className="text-warning">{patchError || _("Its source now takes more than") + " " + tooMany.toLocaleString("en-US") + " " + _("triangles: no copy can be placed.")}</p> : ""}
                     </div> :
                     <div>
                         <div className="btn-group btn-group-sm splatme-editor-brush-mode" role="group" aria-label={_("The shape of the good patch")}>
@@ -1300,8 +1320,8 @@ class EditorPanel extends React.Component {
                             edit.type === "clonepatch" ?
                                 <span className="splatme-editor-item-note">
                                     {this.isModel() ? _("Copies its outlined patch") : _("Copies the splats in its box")}{" "}
-                                    {info.can_edit ? <button type="button" className="btn btn-xs btn-default" onClick={() => (this.isModel() ? this.startPatching(i) : this.startCopying(i))}>
-                                        <i className="fa fa-clone fa-fw"></i> {_("Place More Copies")}
+                                    {info.can_edit ? <button type="button" className="btn btn-xs btn-default" disabled={!this.isModel() && this.cannotCopy(i, edit)} onClick={() => (this.isModel() ? this.startPatching(i) : this.startCopying(i))}>
+                                        <i className="fa fa-clone fa-fw"></i> {edit.copies.length ? _("Place More Copies") : _("Place Copies")}
                                     </button> : null}
                                 </span> :
                             edit.type === "floating" ?
@@ -1731,7 +1751,9 @@ export default class EditorPage extends React.Component {
         // The panel's edits not saved yet are saved first: the other panel replaces it
         const panel = this.panel;
         if (!panel || (panel.state.saved && !panel.saving && !panel.state.saveError)) return go();
-        panel.save().then(go, () => {
+        // again while a change made during a save is not yet saved
+        const saveAll = () => panel.save().then(() => (panel.state.edits === panel.savedEdits ? null : saveAll()));
+        saveAll().then(go, () => {
             if (window.confirm(_("The edits were not saved. Switch anyway, without the last changes?"))) go();
         });
     }

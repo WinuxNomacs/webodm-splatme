@@ -72,6 +72,7 @@ export class Upload {
         this.send = send;
         this.onProgress = onProgress || (() => {});
         this.wait = wait == null ? RETRY_WAIT_MS : wait;
+        this.unanswered = false;  // a commit got no answer
         this.task = null;
         this.failed = [];
         this.canceled = false;
@@ -141,10 +142,30 @@ export class Upload {
                 throw new Error(this.failed.length === 1 ? first.file.name + " was not uploaded: " + first.error :
                     this.failed.length + " files were not uploaded (" + first.file.name + ": " + first.error + ")");
             }
-            return this.send("POST", tasksUrl(this.projectId) + this.task.id + "/commit/");
+            return this.commit();
         }).then(task => {
             this.check();
             return task;
+        });
+    }
+
+    // The task committed. A commit whose answer was lost may have started the task: WebODM is asked before another is
+    // sent. The error of one never answered says so (maybeStarted): removing the task may remove one at work.
+    commit(attempt = 0){
+        const url = tasksUrl(this.projectId) + this.task.id + "/";
+        const again = () => this.send("POST", url + "commit/").catch(e => {
+            if (e.status && GATEWAY_STATUSES.indexOf(e.status) < 0) throw e;
+            this.unanswered = true;
+            if (attempt >= RETRIES) throw Object.assign(e, {maybeStarted: true});
+            return new Promise(resolve => setTimeout(resolve, this.wait * (attempt + 1))).then(() => {
+                this.check();
+                return this.commit(attempt + 1);
+            });
+        });
+        if (!this.unanswered) return again();
+        return this.send("GET", url).catch(() => null).then(task => {
+            this.check();
+            return task && task.partial === false ? task : again();
         });
     }
 

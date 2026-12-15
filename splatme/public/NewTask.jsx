@@ -184,7 +184,7 @@ export default class NewTask extends React.Component {
             if (upload.canceled || !this._mounted) return;
             // Before the task existed (or once it was removed) the panel is filled again; after, its files are sent again
             if (!upload.task) this.setState(state => ({phase: "edit", attempt: state.attempt + 1, error: _("The task was not created:") + " " + e.message}));
-            else this.setState({phase: "failed", error: e.message});
+            else this.setState({phase: "failed", error: e.message, maybeStarted: !!e.maybeStarted});
         });
     }
 
@@ -195,14 +195,16 @@ export default class NewTask extends React.Component {
 
     handleCancel = () => {
         const upload = this.upload;
-        if (upload && upload.task && !window.confirm(_("Stop the upload? The task is removed with the files sent so far."))) return;
+        if (upload && upload.task && !window.confirm(this.state.phase === "failed" && this.state.maybeStarted ?
+            _("Remove the task? WebODM may already be processing it.") :
+            _("Stop the upload? The task is removed with the files sent so far."))) return;
         this.upload = null;
         if (upload) upload.cancel();
         this.props.onClose();
     };
 
     renderProgress(){
-        const { progress, phase, error } = this.state;
+        const { progress, phase, error, maybeStarted } = this.state;
         const share = progress && progress.total ? Math.round(progress.sent * 100 / progress.total) : 0;
         return (
             <div className="splatme-upload">
@@ -216,7 +218,8 @@ export default class NewTask extends React.Component {
                 </div>
                 {phase === "failed" ?
                     <div className="alert alert-warning">
-                        {error} {_("Try again to send the files that did not go, or cancel to remove the task.")}
+                        {error} {maybeStarted ? _("Every file was sent, but WebODM did not answer: it may already be processing the task. Try again to ask it; Cancel removes the task.") :
+                            _("Try again to send the files that did not go, or cancel to remove the task.")}
                     </div> : ""}
                 <div className="text-right">
                     {phase === "failed" ?

@@ -1604,6 +1604,87 @@ echo "$FAKE_HOST_CAP"
         self.assertNotIn("compute capability", said)
 
 
+class TestAnInterruptedInstallIsUndone(unittest.TestCase):
+    """Ctrl+C, a closed terminal or a TERM while splatnode.sh install waits for the node to answer: undone, as a failed
+    install is, so that it can be run again. Every program it would reach the machine with is a stand-in."""
+
+    DOCKER = """#!/bin/sh
+echo "$*" >> "$FAKE_LOG"
+case "$*" in *"volume inspect"*|*"network"*) exit 1 ;; *compute_cap*) echo 8.6 ;; *" -L") echo "GPU 0: a GPU" ;; esac
+exit 0
+"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.log = os.path.join(self.tmp, "calls")
+        bin_dir = os.path.join(self.tmp, "bin")
+        os.mkdir(bin_dir)
+        for name, body in (("docker", self.DOCKER), ("nvidia-smi", "#!/bin/sh\nexit 9\n"),
+                           ("curl", '#!/bin/sh\necho curl >> "$FAKE_LOG"\nexit 7\n')):  # the node never answers
+            with open(os.path.join(bin_dir, name), "w") as f:
+                f.write(body)
+            os.chmod(os.path.join(bin_dir, name), 0o755)
+        self.dir = os.path.join(self.tmp, "node")
+        self.env = {"PATH": bin_dir + os.pathsep + os.environ["PATH"], "HOME": self.tmp, "FAKE_LOG": self.log,
+                    "SPLATNODE_DIR": self.dir, "SPLATNODE_PROJECT": "splatnode-test"}
+
+    def calls(self):
+        if not os.path.exists(self.log):
+            return []
+        with open(self.log) as f:
+            return f.read().splitlines()
+
+    def test_the_folder_and_the_node_are_gone_after_each_way_to_stop_it(self):
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(number.name):
+                if os.path.exists(self.log):
+                    os.remove(self.log)
+                process = subprocess.Popen(
+                    ["bash", TestInstallPicksTheImageForTheGpu.SCRIPT, "install", "--standalone"], env=self.env,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
+                )  # fmt: skip
+                deadline = time.time() + 30
+                while "curl" not in self.calls() and process.poll() is None and time.time() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(os.path.exists(os.path.join(self.dir, ".env")))
+                os.killpg(process.pid, number)  # as a terminal does: the script and what it runs
+                said, _ = process.communicate(timeout=30)
+                self.assertEqual(process.returncode, 130, said)
+                self.assertIn("The install did not finish: it was undone.", said)
+                self.assertFalse(os.path.exists(self.dir))
+                self.assertTrue(any(c.startswith("compose ") and c.endswith(" down -v") for c in self.calls()), self.calls())
+
+
+class TestTheAddressPrinted(unittest.TestCase):
+    """status gives an address WebODM can use: this machine's, or 127.0.0.1 for a node kept on it (SPLATNODE_BIND)."""
+
+    def address(self, bind):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, body in (("docker", "exit 0"), ("curl", "exit 7"), ("nvidia-smi", "exit 9"),
+                               ("ip", 'echo "1.1.1.1 via 192.0.2.1 dev eth0 src 192.0.2.7 uid 1000"')):  # fmt: skip
+                with open(os.path.join(tmp, name), "w") as f:
+                    f.write("#!/bin/sh\n" + body + "\n")
+                os.chmod(os.path.join(tmp, name), 0o755)
+            folder = os.path.join(tmp, "node")
+            os.mkdir(folder)
+            open(os.path.join(folder, "compose.yml"), "w").close()
+            with open(os.path.join(folder, ".env"), "w") as f:
+                f.write(f"SPLATNODE_PORT=3100\nSPLATNODE_TOKEN=test\nSPLATNODE_BIND={bind}\nSPLATNODE_WEBODM_NETWORK=\n")
+            done = subprocess.run(
+                ["bash", TestInstallPicksTheImageForTheGpu.SCRIPT, "status"], check=False, stdin=subprocess.DEVNULL, text=True,
+                env={"PATH": tmp + os.pathsep + os.environ["PATH"], "HOME": tmp, "SPLATNODE_DIR": folder,
+                     "SPLATNODE_PROJECT": "splatnode-test"}, capture_output=True, timeout=30,
+            )  # fmt: skip
+        return next((line.strip() for line in done.stdout.splitlines() if "Address:" in line), done.stdout + done.stderr)
+
+    def test_a_node_on_every_address_gives_this_machines(self):
+        self.assertEqual(self.address(""), "Address: http://192.0.2.7:3100")
+
+    def test_a_node_kept_on_this_machine_says_so(self):
+        self.assertRegex(self.address("127.0.0.1:"), r"^Address: http://127\.0\.0\.1:3100 \(from this machine only")
+
+
 class TestUpgradeMovesToTheImageTheGpuNeeds(unittest.TestCase):
     """splatnode.sh upgrade moves an OpenSplat node to the other OpenSplat image when its GPU needs it: a GTX 10 given
     the standard image by an install from before the legacy node, or a GPU changed since. The same stand-ins; the node

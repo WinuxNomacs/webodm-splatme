@@ -11,6 +11,7 @@ import math
 import os
 import urllib.error
 import urllib.request
+import uuid
 import zipfile
 
 import numpy as np
@@ -43,7 +44,7 @@ def download_model(progress=None):
     if os.path.isfile(path):
         return path
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    part = f"{path}.{os.getpid()}.zip"
+    part = f"{path}.{uuid.uuid4().hex}.zip"  # not the process' id: the Windows app's worker runs every job in one process
     try:
         digest = hashlib.sha256()
         with urllib.request.urlopen(MODEL_URL, timeout=TIMEOUT) as response, open(part, "wb") as f:

@@ -6,7 +6,7 @@ kept in the task's data folder, so that a later training can continue from it an
 A task's job is one record in the plugin's global data store, the only place state is kept: an update of the
 plugin replaces its folder, and a restart of the worker ends the job that was following the node. Each job in
 the worker has a run id; a job whose run id is no longer the record's stops. A record nobody has touched for
-STALE seconds has lost its worker, and is given a new run that picks up from the node's job.
+JOB_STALE seconds has lost its worker, and is given a new run that picks up from the node's job.
 
 A job's own worker job exports the task and sends it to the node, then ends. While the node has it, one worker job
 for all the trainings, the follower (follow_node), follows them; when one is trained, a worker job of its own
@@ -47,7 +47,11 @@ NAME = __name__.split(".")[-2]
 PACKAGE = __name__.rsplit(".", 1)[0]
 
 ACTIVE = ("starting", "drawing", "exporting", "masking", "uploading", "queued", "training", "importing")
-STALE = 60  # seconds without a sign of the worker's job before another takes over
+WINDOWS = os.name == "nt"  # WebODM's native Windows app
+STALE = 60  # seconds without a sign of the follower before another takes over
+# The same for a job's export, import or Apply. The Windows app's only worker process (Celery on eventlet) gives no
+# sign while it waits in PDAL or works on a large model: taken for lost, its work would be done again, then fail
+JOB_STALE = 600 if WINDOWS else STALE
 BEAT = 10  # seconds between the signs
 POLL = 2  # seconds between questions to the node
 NODE_PATIENCE = 3600  # seconds a node may not answer mid-training (updated, the network down) before the job fails
@@ -56,6 +60,7 @@ FOLLOWER_ERRORS = 30  # errors of its own in a row (BEAT seconds apart) before t
 REVIVE_EVERY = 30  # seconds between looks for jobs that lost their worker, from WebODM's events and pages
 TAKEOVERS = 3  # times a job's export or import may lose its worker (killed: memory) before the job fails
 CONVERT_TIMEOUT = 3600  # seconds splat-tools may take to convert a trained model
+OPEN_WAIT = 900  # seconds a new model waits, on Windows, for the one it replaces to be closed (viewed or downloaded)
 # The states in which the node has a job, followed by the follower rather than by the job's own worker job
 HANDED = ("queued", "training")
 FOLLOWER = "follower"
@@ -817,17 +822,23 @@ def save_thumbnail(task, data):
     except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
         raise TrainingError("A thumbnail must be a JPEG.") from None
     path = thumbnail_file(task)
+    new = f"{path}.{uuid.uuid4().hex}{NEW}"  # its own: two pages may save one at once
     os.makedirs(trained_dir(task), exist_ok=True)
-    with open(path + NEW, "wb") as f:
-        f.write(data)
-    os.replace(path + NEW, path)
+    try:
+        with open(new, "wb") as f:
+            f.write(data)
+        when_closed(lambda: os.replace(new, path), 5)
+    except PermissionError:
+        raise TrainingError("The thumbnail is being read: it was not replaced.") from None
+    finally:
+        remove_if_there(new)
 
 
 def drop_thumbnail(task):
     try:
-        os.remove(thumbnail_file(task))
-    except FileNotFoundError:
-        pass
+        when_closed(lambda: remove_if_there(thumbnail_file(task)), 5)
+    except PermissionError as e:  # the model is in place: its picture is not worth failing for
+        logger.warning(f"SplatMe: task {task.id}'s old thumbnail could not be removed: {e}")
 
 
 def trained_model(task):
@@ -1103,7 +1114,7 @@ def skipped_options(given, node_info):
 
 
 def is_stale(job):
-    return job["state"] in ACTIVE and time.time() - job.get("updated", 0) > STALE
+    return job["state"] in ACTIVE and time.time() - job.get("updated", 0) > JOB_STALE
 
 
 def start(task, username, given, auto=False, by_kind=None):
@@ -1801,18 +1812,29 @@ def convert(trained, model):
             "WebODM's splat-tools is not available, so the trained model cannot be converted. On WebODM's Windows app it "
             "is added by hand: https://winuxnomacs.github.io/webodm-splatme/windows/"
         )
-    try:
-        p = subprocess.run(
-            ["splat-tools", "--quality", "-o", model, trained], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-            check=False, timeout=CONVERT_TIMEOUT,
-        )  # fmt: skip
-    except subprocess.TimeoutExpired:
-        minutes = round(CONVERT_TIMEOUT / 60)
-        raise TrainingError(
-            f"The trained model could not be converted: splat-tools took longer than {minutes} minutes."
-        ) from None
+    # Asked again and again, its errors in a file: on the Windows app a wait in subprocess.run stops the whole worker,
+    # this job's heartbeat with it, and its timeout too
+    log = model + ".log"
+    deadline = time.monotonic() + CONVERT_TIMEOUT
+    with open(log, "wb") as output:
+        p = subprocess.Popen(
+            ["splat-tools", "--quality", "-o", model, trained], stdout=subprocess.DEVNULL, stderr=output
+        )
+        try:
+            while p.poll() is None:
+                if time.monotonic() > deadline:
+                    minutes = round(CONVERT_TIMEOUT / 60)
+                    raise TrainingError(
+                        f"The trained model could not be converted: splat-tools took longer than {minutes} minutes."
+                    )
+                time.sleep(0.2)
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
     if p.returncode != 0 or not os.path.isfile(model):
-        tail = p.stderr.decode("utf-8", "replace").strip().splitlines()[-1:]
+        with open(log, encoding="utf-8", errors="replace") as f:
+            tail = f.read().strip().splitlines()[-1:]
         reason = tail[0][:300] if tail else "splat-tools failed"
         raise TrainingError(f"The trained model could not be converted: {reason}")
 
@@ -1833,13 +1855,51 @@ def download(task_id, run, node, node_job, dest):
 
 
 NEW = ".splatme-new"  # a file written beside the one it replaces
+OLD = ".splatme-old"  # the file replaced, until all of them are
 
 
-def replace_files(task, model, trained, options):
+def remove_if_there(path):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+
+
+def when_closed(action, patience, waiting=None):
+    """
+    Does action, which replaces or removes a file. Windows refuses that while the file is open (a page is being sent
+    it): there it is tried again for patience seconds, waiting() called before each try, which may raise to stop.
+    """
+    deadline = time.monotonic() + patience
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if not WINDOWS or time.monotonic() > deadline:
+                raise
+        if waiting:
+            waiting()
+        time.sleep(1)
+
+
+def put_in_place(path, waiting=None):
+    """The file written beside path takes its place, once nobody reads the one there."""
+    try:
+        when_closed(lambda: os.replace(path + NEW, path), OPEN_WAIT, waiting)
+    except PermissionError:
+        if not WINDOWS:
+            raise
+        raise TrainingError(
+            f"The task's splat model was still being viewed or downloaded after {round(OPEN_WAIT / 60)} minutes, so it "
+            "was not replaced. Close its pages, then try again."
+        ) from None
+
+
+def replace_files(task, model, trained, options, waiting=None):
     """
     The task's model, the .ply it was made from and its options, replaced together: each is first written beside its
-    place (a failure there leaves the task as it was), then renamed in place. The model first: a .ply older than the
-    model shown is not continued from (trained_steps).
+    place (a failure there leaves the task as it was), then renamed in place, those renamed put back when a later one
+    can't be. The model first: a .ply older than the model shown is not continued from (trained_steps).
     """
     dest, kept, options_file = task.get_asset_file_or_stream("splats.rad"), trained_model(task), trained_options_file(task)
     try:
@@ -1849,14 +1909,26 @@ def replace_files(task, model, trained, options):
         os.utime(kept + NEW)  # not older than the model made from it: see trained_steps
         with open(options_file + NEW, "w") as f:
             json.dump(options, f)
-        for path in (dest, kept, options_file):
-            os.replace(path + NEW, path)
+        replaced = []
+        try:
+            for path in (dest, kept, options_file):
+                remove_if_there(path + OLD)
+                if os.path.exists(path):
+                    try:
+                        os.link(path, path + OLD)
+                    except OSError as e:  # a disk without hard links: replaced all the same, with no way back
+                        logger.warning(f"SplatMe: {path} can't be kept while it is replaced: {e}")
+                put_in_place(path, waiting)
+                replaced.append(path)
+        except BaseException:
+            for path in replaced:
+                if os.path.exists(path + OLD):
+                    when_closed(lambda path=path: os.replace(path + OLD, path), OPEN_WAIT)
+            raise
     finally:
         for path in (dest, kept, options_file):
-            try:
-                os.remove(path + NEW)
-            except FileNotFoundError:
-                pass
+            remove_if_there(path + NEW)
+            remove_if_there(path + OLD)
 
 
 def import_model(task_id, run, node, node_job, work):
@@ -1893,7 +1965,13 @@ def import_model(task_id, run, node, node_job, work):
     earlier, took = job.get("earlier_training"), (job.get("times") or {}).get("training")
     total = earlier + took if isinstance(earlier, (int, float)) and isinstance(took, (int, float)) else None
     kept = {**options, TRAINER: job.get("trainer_kind") or DEFAULT_KIND}
-    replace_files(task, model, trained, {**kept, TRAINING_SECONDS: total} if total is not None else kept)
+
+    def waiting():
+        check_cancel(task_id)
+        update(task_id, run, status="Waiting for the task's model to be closed: it is being viewed or downloaded")
+
+    update(task_id, run)  # a run given up for lost must not replace the model under the one that took over
+    replace_files(task, model, trained, {**kept, TRAINING_SECONDS: total} if total is not None else kept, waiting)
     drop_thumbnail(task)  # a picture of the model replaced; Edit Splats takes another
     set_shown(task.id, cut["made_with"])
     store().del_key(apply_key(task.id))  # the last Apply no longer says what the model is (Apply waits for a training)
@@ -2124,7 +2202,7 @@ def edited_model(task):
 
 
 APPLYING = "applying"
-APPLY_REQUEUES = 30  # times an Apply whose worker job never started is queued again (STALE seconds apart)
+APPLY_REQUEUES = 30  # times an Apply whose worker job never started is queued again (JOB_STALE seconds apart)
 
 
 # An update's kind: "apply" makes the splat model again (here), "modelapply" the textured model (meshes.py). Both
@@ -2156,7 +2234,7 @@ def get_apply(task_id, kind="apply"):
     requeued = []
 
     def lost(record):
-        return record.get("state") == APPLYING and time.time() - record.get("updated", 0) > STALE
+        return record.get("state") == APPLYING and time.time() - record.get("updated", 0) > JOB_STALE
 
     def fail_or_requeue(record):
         if not lost(record):
@@ -2287,14 +2365,16 @@ def apply(task_id, run):
             if task.status != status_codes.COMPLETED or trained_steps(task) != steps:
                 raise TrainingError("The task's splat model changed while the edits were applied. Update the model again.")
             dest = task.get_asset_file_or_stream("splats.rad")
+
+            def waiting():
+                check_apply(task_id, run)
+                update_apply(task_id, run, status="Waiting for the task's model to be closed: it is being viewed or downloaded")
+
             try:
                 shutil.move(model, dest + NEW)
-                os.replace(dest + NEW, dest)
+                put_in_place(dest, waiting)
             finally:
-                try:
-                    os.remove(dest + NEW)
-                except FileNotFoundError:
-                    pass
+                remove_if_there(dest + NEW)
             os.utime(trained)  # not older than the model made from it: see trained_steps
             set_shown(task.id, cut["made_with"])
             task.update_size(commit=True)

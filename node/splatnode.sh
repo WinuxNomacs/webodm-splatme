@@ -495,9 +495,14 @@ print_settings() {
     host="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')"
     [ -n "$host" ] || host="$(hostname -I 2>/dev/null | awk '{print $1}')"
     [ -n "$host" ] || host="<this machine's address>"
+    local note=""
+    if [ "$(env_value SPLATNODE_BIND)" = 127.0.0.1: ]; then  # set by hand: only this machine, or a proxy on it
+        host=127.0.0.1
+        note=" (from this machine only; behind an HTTPS proxy, the proxy's address)"
+    fi
     say ""
     say "In WebODM, on SplatMe > Node Settings, press Add a Splat Node, enter these, then Test Connection:"
-    say "  Address: http://$host:$(env_value SPLATNODE_PORT)"
+    say "  Address: http://$host:$(env_value SPLATNODE_PORT)$note"
     say "  Token:   $(env_value SPLATNODE_TOKEN)"
 }
 
@@ -616,6 +621,7 @@ cmd_install() {
     if docker volume inspect "${PROJECT}_jobs" >/dev/null 2>&1; then KEPT_JOBS=1; fi
     INSTALLING=1
     trap undo_install EXIT
+    trap 'exit 130' INT TERM HUP  # stopped by Ctrl+C or a closed terminal: a failure too, which undo_install undoes
     write_files "$network" "$port" "$token"
     compose up -d
     wait_healthy "$port"

@@ -146,6 +146,43 @@ describe("a new task's upload", () => {
         expect(calls.slice(before).map(c => c.name || c.url)).toEqual(["b.jpg", TASKS + "abc/commit/"]);
     });
 
+    // WebODM's answer about the task (GET), as a commit whose answer was lost left it
+    const asked = (failures, partial) => {
+        const { calls, send } = server(failures);
+        return {calls, send: (method, url, body) => method === "GET" ? (calls.push({method, url}), Promise.resolve({id: "abc", partial})) : send(method, url, body)};
+    };
+
+    it("takes a commit whose answer was lost as done when WebODM says the task is committed, and sends no other", async () => {
+        const { calls, send } = asked({[TASKS + "abc/commit/"]: {times: 1}}, false);
+        const task = await new Upload({projectId: 7, files: [file("a.jpg", 10)], send, wait: 0}).start(info, null);
+        expect(task.partial).toBe(false);
+        expect(calls.filter(c => c.url.endsWith("/commit/")).length).toBe(1);
+    });
+
+    it("commits again when the first commit never reached WebODM", async () => {
+        const { calls, send } = asked({[TASKS + "abc/commit/"]: {times: 1, status: 502}}, true);
+        await new Upload({projectId: 7, files: [file("a.jpg", 10)], send, wait: 0}).start(info, null);
+        expect(calls.filter(c => c.url.endsWith("/commit/")).length).toBe(2);
+    });
+
+    it("says the task may have started when no commit is answered, and asks first when retried", async () => {
+        const { calls, send } = asked({[TASKS + "abc/commit/"]: {times: 3}}, true);
+        const upload = new Upload({projectId: 7, files: [file("a.jpg", 10)], send, wait: 0});
+        await expect(upload.start(info, null)).rejects.toMatchObject({maybeStarted: true});
+        expect(upload.failed).toEqual([]);
+        const before = calls.length;
+        await upload.retry();
+        expect(calls.slice(before).map(c => c.method)).toEqual(["GET", "POST"]);
+    });
+
+    it("does not say so of a commit WebODM refused", async () => {
+        const { calls, send } = asked({[TASKS + "abc/commit/"]: {times: 1, status: 400, message: "No files"}}, true);
+        const refused = await new Upload({projectId: 7, files: [file("a.jpg", 10)], send, wait: 0}).start(info, null).catch(e => e);
+        expect(refused.message).toBe("No files");
+        expect(refused.maybeStarted).toBeUndefined();
+        expect(calls.filter(c => c.url.endsWith("/commit/")).length).toBe(1);
+    });
+
     it("asks WebODM to remove the task when canceled, and does not commit", async () => {
         const { calls, send } = server();
         const upload = new Upload({projectId: 7, files: [file("a.jpg", 5)], send, wait: 0});

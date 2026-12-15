@@ -81,7 +81,7 @@ runs on.
         <label class="col-sm-3 control-label" for="splatme-url">Node Address</label>
         <div class="col-sm-9">
             <input type="text" class="form-control" id="splatme-url" placeholder="http://splat-node:3100" autocomplete="off">
-            <span class="help-block">Where WebODM reaches the splat node, as seen from WebODM's own containers (from WebODM's Windows app, a node on the same PC is http://localhost:3100).</span>
+            <span class="help-block">Where WebODM reaches the splat node, as seen from WebODM's own containers (from WebODM's Windows app, a node on the same PC is http://127.0.0.1:3100).</span>
         </div>
     </div>
     <div class="form-group">
@@ -95,7 +95,7 @@ runs on.
         <label class="col-sm-3 control-label" for="splatme-gpu">GPU</label>
         <div class="col-sm-9">
             <select class="form-control" id="splatme-gpu"></select>
-            <span class="help-block">The GPU this node's trainings use, of those its image runs on. Automatic takes the first of them. A GPU that is removed or replaced sets it back to Automatic.</span>
+            <span class="help-block">The GPU this node's trainings use, of those its image runs on. Automatic takes the first of them. While the chosen GPU is missing, the node picks another.</span>
         </div>
     </div>
     <div class="form-group">
@@ -267,6 +267,7 @@ runs on.
         if (item) item.appendChild(form); else list.parentNode.insertBefore(form, addButton.nextSibling);
         form.style.display = "";
     }
+    var assignedGpu = "";  // the GPU given to the node being edited, as the form opened
     function openForm(id){
         editing = id;
         var n = nodes.filter(function(m){ return m.id === id; })[0] || {};
@@ -281,10 +282,17 @@ runs on.
         gpuField.innerHTML = "";
         gpuField.appendChild(new Option("Automatic", ""));
         gpus.forEach(function(g){
-            if (g.compatible !== false) gpuField.appendChild(new Option("GPU " + g.index + ": " + g.name + ", " + (g.memory_total / 1024).toFixed(1) + " GB", g.uuid));
+            if (g.compatible !== false) gpuField.appendChild(new Option("GPU " + g.index + ": " + g.name +
+                (typeof g.memory_total === "number" ? ", " + (g.memory_total / 1024).toFixed(1) + " GB" : ""), g.uuid));
         });
-        gpuField.value = n.gpu || "";
-        gpuGroup.style.display = id && gpus.length > 1 ? "" : "none";
+        // The one given to the node and not listed now stays chosen until another is
+        assignedGpu = n.gpu || "";
+        gpuField.value = assignedGpu;
+        if (gpuField.value !== assignedGpu){
+            gpuField.appendChild(new Option("The assigned GPU, not available now", assignedGpu));
+            gpuField.value = assignedGpu;
+        }
+        gpuGroup.style.display = id && (gpus.length > 1 || assignedGpu) ? "" : "none";
         render();
         nameField.focus();
     }
@@ -397,7 +405,7 @@ runs on.
         document.getElementById("splatme-cancel").addEventListener("click", closeForm);
         var values = function(save){
             var out = {name: nameField.value, url: url.value, token: token.value, save: save};
-            if (gpuGroup.style.display !== "none") out.gpu = gpuField.value;
+            if (gpuGroup.style.display !== "none" && gpuField.value !== assignedGpu) out.gpu = gpuField.value;
             return out;
         };
         var target = function(){ return editing ? API + "/" + editing : API; };

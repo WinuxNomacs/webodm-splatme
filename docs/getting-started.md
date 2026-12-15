@@ -150,16 +150,19 @@ so only in its log ("Plugin will not be loaded. Update WebODM."). In WebODM's fo
 then start it again with the options it was started with (`./webodm.sh start`, with `--port`, `--hostname` and
 so on). Its version is under **About**.
 
-### From 0.5.0 to 0.6.0
+### To 0.7.0
 
-0.6.0 runs on WebODM 4.0.0 or later: WebODM needs no update, though its latest release (4.1.1, which 0.6.0 is
-tested on) is recommended. 0.6.0 trains on splat node 0.2.0 or later; node 0.3.1 lets you choose the GPU a node
-trains on when its machine has several, and runs on GTX 10 series GPUs. Upgrade the node too.
+On WebODM's native Windows app, follow [its own upgrade](windows.md#upgrade) instead.
+
+0.7.0 runs on WebODM 4.0.0 or later: WebODM needs no update, though its latest release (4.1.1, which 0.7.0 is
+tested on) is recommended. The splat node is unchanged since 0.6.0 (0.3.1): coming from 0.6.0 with its node upgraded,
+skip step 3. 0.7.0 trains on node 0.2.0 or later; 0.3.1 lets you choose the GPU a node trains on when its machine has
+several, and runs on GTX 10 series GPUs.
 
 1. **The plugin**, on **Administration → Plugins**:
     - If **Install Plugins** shows **Update** for SplatMe, press it.
-    - Otherwise delete SplatMe (its row's bin), then send `splatme-0.6.0.zip` from the
-      [0.6.0 release](https://github.com/WinuxNomacs/webodm-splatme/releases/tag/v0.6.0) with **Load Plugin
+    - Otherwise delete SplatMe (its row's bin), then send `splatme-0.7.0.zip` from the
+      [0.7.0 release](https://github.com/WinuxNomacs/webodm-splatme/releases/tag/v0.7.0) with **Load Plugin
       (.zip)**. WebODM refuses the zip while SplatMe is still installed, so delete it first.
 2. **Restart WebODM once**, with the options it was started with, as in a [fresh install](#3-restart-webodm-once).
    Until then, WebODM's worker still runs the old plugin, and trainings and **Update the Model** may fail.

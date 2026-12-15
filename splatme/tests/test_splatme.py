@@ -4,6 +4,7 @@ here, tests/fake_node.py; WebODM's tests run a worker's job inside the request t
 """
 import ast
 import fcntl
+import hashlib
 import io
 import json
 import math
@@ -15,6 +16,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import zipfile
 from unittest import mock
 
 import numpy as np
@@ -1112,6 +1114,36 @@ class TestSplatMe(BootTestCase):
         ):
             sky.download_model()
         self.assertEqual(os.listdir(folder), [])
+
+    def test_two_first_downloads_of_the_sky_model_at_once_in_one_process_both_finish(self):
+        # WebODM's Windows app runs every job in one worker process
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, "w") as z:
+            z.writestr("model.onnx", b"the sky model")
+        path, others = os.path.join(folder, "model.onnx"), []
+
+        def open_url(*_args, **_kwargs):
+            response = mock.MagicMock()
+            response.__enter__.return_value = response
+            response.headers = {}
+            first, chunks = not others, iter([packed.getvalue(), b""])
+
+            def read(_size):
+                if first and not others:  # the other download, start to end, in the middle of this one
+                    others.append(None)
+                    others.append(sky.download_model())
+                return next(chunks)
+
+            response.read.side_effect = read
+            return response
+
+        with mock.patch.object(sky, "model_path", return_value=path), mock.patch("urllib.request.urlopen", open_url), \
+                mock.patch.object(sky, "MODEL_SHA256", hashlib.sha256(packed.getvalue()).hexdigest()):
+            self.assertEqual(sky.download_model(), path)
+        self.assertEqual(others, [None, path])
+        self.assertEqual(os.listdir(folder), ["model.onnx"])
 
     def test_a_tasks_setting_keeps_ignore_sky(self):
         task = make_task(self.user)
@@ -2284,6 +2316,9 @@ class TestSplatMe(BootTestCase):
         res = self.client.post(f"{API}/automation", {"reset": True}, format="json")
         self.assertFalse(res.data["own"])
         self.assertEqual(res.data["options"]["steps"], 30)
+        # Asked with ranges, as the page does: with the trainer of the node it goes back to
+        res = self.client.post(f"{API}/automation?ranges=1", {"reset": True}, format="json")
+        self.assertEqual(res.data["trainer"]["trainer_kind"], "opensplat")
 
     def test_a_task_processed_again_is_trained_again(self):
         task = make_task(self.user)
@@ -3844,13 +3879,112 @@ class TestSplatMe(BootTestCase):
         self.assertEqual(self.status(task)["state"], "failed")
         self.assertFalse(self.node.jobs[node_job]["deleted"])
 
+    def program(self, name, script):
+        """A stand-in program, first on PATH until the test ends."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        path = os.path.join(folder, name)
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + script)
+        os.chmod(path, 0o755)
+        patcher = mock.patch.dict(os.environ, {"PATH": folder + os.pathsep + os.environ["PATH"]})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return folder
+
     def test_splat_tools_that_runs_too_long_is_stopped_and_named(self):
-        timeout = subprocess.TimeoutExpired("splat-tools", 1)
-        with mock.patch.object(training.shutil, "which", return_value="/usr/bin/splat-tools"), \
-                mock.patch.object(training.subprocess, "run", side_effect=timeout) as run, \
-                self.assertRaisesMessage(training.TrainingError, "splat-tools took longer than 60 minutes"):
-            CONVERT("model.ply", "model.rad")
-        self.assertEqual(run.call_args.kwargs["timeout"], training.CONVERT_TIMEOUT)
+        folder = self.program("splat-tools", 'echo $$ > "$(dirname "$0")/pid"; exec sleep 60')
+        with mock.patch.object(training, "CONVERT_TIMEOUT", 1), \
+                self.assertRaisesRegex(training.TrainingError, "splat-tools took longer than"):
+            CONVERT("model.ply", os.path.join(folder, "model.rad"))
+        with open(os.path.join(folder, "pid")) as f, self.assertRaises(ProcessLookupError):
+            os.kill(int(f.read()), 0)
+
+    def test_a_conversion_never_waits_in_one_call_which_stops_the_windows_apps_worker(self):
+        folder = self.program("splat-tools", 'sleep 1; echo model > "$3"')
+        naps = []
+        real_sleep = time.sleep
+        with mock.patch.object(training.time, "sleep", lambda s: (naps.append(s), real_sleep(s))):
+            CONVERT("model.ply", os.path.join(folder, "model.rad"))
+        self.assertGreaterEqual(len(naps), 3)  # each lets the worker's heartbeat run
+        self.assertTrue(os.path.isfile(os.path.join(folder, "model.rad")))
+
+    def test_splat_tools_that_fails_gives_its_last_line(self):
+        folder = self.program("splat-tools", "echo first >&2; echo 'not a model' >&2; exit 2")
+        with self.assertRaisesMessage(training.TrainingError, "could not be converted: not a model"):
+            CONVERT("model.ply", os.path.join(folder, "model.rad"))
+
+    def held_open(self, path, until=None):
+        """As on Windows: path can't be replaced, or only once until() is true. Answers the refusals, as they come."""
+        real, refused = os.replace, []
+
+        def replace(source, dest):
+            if dest == path and not (until and until(refused)):
+                refused.append(source)
+                raise PermissionError(13, "Access is denied", dest)
+            return real(source, dest)
+
+        for patcher in (mock.patch.object(training, "WINDOWS", True), mock.patch.object(training.os, "replace", replace)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return refused
+
+    def test_an_import_waits_for_a_model_being_downloaded_on_windows(self):
+        task = make_task(self.user)
+        self.put_model(task, b"the model before")
+        refused = self.held_open(task.get_asset_file_or_stream("splats.rad"), lambda refused: len(refused) == 2)
+        self.assertEqual(self.train(task, steps=10).status_code, 200)
+        self.assertEqual(self.status(task)["state"], "completed")
+        self.assertEqual(len(refused), 2)
+        self.assertEqual(self.model(task), MODEL)
+
+    def test_a_kept_model_that_stays_open_puts_the_shown_one_back(self):
+        task = make_task(self.user)
+        self.assertEqual(self.train(task, steps=10).status_code, 200)
+        self.put_model(task, b"the model before")
+        self.held_open(training.trained_model(task))
+        with mock.patch.object(training, "OPEN_WAIT", 0):
+            self.assertEqual(self.train(task, steps=20).status_code, 200)
+        status = self.status(task)
+        self.assertEqual(status["state"], "failed")
+        self.assertIn("still being viewed or downloaded", status["error"])
+        self.assertEqual(self.model(task), b"the model before")
+        with open(training.trained_options_file(task)) as f:
+            self.assertEqual(json.load(f)["steps"], 10)
+        for path in (task.get_asset_file_or_stream("splats.rad"), training.trained_model(task)):
+            left = [n for n in os.listdir(os.path.dirname(path)) if n.endswith((training.NEW, training.OLD))]
+            self.assertEqual(left, [])
+
+    def test_a_cancel_stops_the_wait_for_an_open_model(self):
+        task = make_task(self.user)
+        self.put_model(task, b"the model before")
+
+        def cancel(refused):
+            if len(refused) == 1:
+                self.assertEqual(self.client.post(f"{API}/task/{task.id}/cancel").status_code, 200)
+            return False
+
+        self.held_open(task.get_asset_file_or_stream("splats.rad"), cancel)
+        self.assertEqual(self.train(task, steps=10).status_code, 200)
+        self.assertEqual(self.status(task)["state"], "canceled")
+        self.assertEqual(self.model(task), b"the model before")
+
+    def test_an_old_thumbnail_being_sent_does_not_fail_a_finished_training(self):
+        task = make_task(self.user)
+        with mock.patch.object(training, "remove_if_there", side_effect=PermissionError(13, "in use")):
+            training.drop_thumbnail(task)
+
+    def test_a_run_given_up_for_lost_does_not_replace_the_model(self):
+        task = make_task(self.user)
+        self.put_model(task, b"the model before")
+
+        def convert_then_lose(trained_file, model):
+            self.convert(trained_file, model)
+            training.change_job(str(task.id), lambda job: job.update(run="another"))
+
+        with mock.patch.object(training, "convert", convert_then_lose):
+            self.assertEqual(self.train(task, steps=10).status_code, 200)
+        self.assertEqual(self.model(task), b"the model before")
 
     def test_a_failure_while_the_models_files_are_written_leaves_the_task_as_it_was(self):
         task = make_task(self.user)
@@ -4099,13 +4233,22 @@ class TestMeasure(BootTestCase):
     def test_a_pdal_that_fails_but_exits_0_is_a_failure_not_an_empty_cloud(self):
         # As the pdal.bat of WebODM's Windows app; a read without points still prints the header
         for out, fails in ((b"", True), (b'"X","Y","Z"\n', False)):
-            done = subprocess.CompletedProcess([], 0, out, b"PDAL: Could not read file")
-            with mock.patch.object(measure.subprocess, "run", return_value=done):
+            done = mock.Mock(returncode=0)
+            done.communicate.return_value = (out, b"PDAL: Could not read file")
+            with mock.patch.object(measure.subprocess, "Popen", return_value=done):
                 if fails:
                     with self.assertRaisesRegex(OSError, "Could not read file"):
                         measure.read_box("ept.json", (0, 0, 0), (1, 1, 1))
                 else:
                     self.assertEqual(len(measure.read_box("ept.json", (0, 0, 0), (1, 1, 1))), 0)
+
+    def test_a_stuck_pdal_is_ended_with_what_it_started_on_windows(self):
+        stuck = mock.Mock(pid=4321)
+        stuck.communicate.side_effect = [subprocess.TimeoutExpired("pdal", 1), (b"", b"")]
+        with mock.patch.object(measure, "WINDOWS", True), mock.patch.object(measure.subprocess, "Popen", return_value=stuck), \
+                mock.patch.object(measure.subprocess, "run") as run, self.assertRaises(subprocess.TimeoutExpired):
+            measure.read_box("ept.json", (0, 0, 0), (1, 1, 1))
+        self.assertEqual(run.call_args.args[0], ["taskkill", "/T", "/F", "/PID", "4321"])
 
     def test_a_point_cloud_pdal_cannot_read_keeps_the_hit_and_says_so(self):
         self.with_cloud(self.task)

@@ -129,6 +129,10 @@ export function createViewer(container, handlers){
     let model = null;
     let loadingWorker = null;  // the model's worker while it loads, before model has it
     const stopped = new AbortController();  // aborted when the view is closed (dispose)
+    // Closing the view while it loads stops the download and the worker, and adds nothing to the scene
+    const closed = () => {
+        if (stopped.signal.aborted) throw new Error("The view was closed.");
+    };
     let rgb = null, colourShown = "";  // the splats' colours as trained; the Colour Adjust shown ("": none)
     let edits = [], selected = -1, handles = [], maskQueued = false;
     let drawing = null;  // {corners: [[x, y]], line}
@@ -214,6 +218,8 @@ export function createViewer(container, handlers){
         patch.depth = Math.min(PATCH_DEPTHS[1], Math.max(PATCH_DEPTHS[0], depth));
         if (patch.source){
             patch.source = {...patch.source, depth: round4(patch.depth)};
+            patch.answer = null;  // the depth before's: no copy is placed from it
+            if (handlers.onPatchSource) handlers.onPatchSource({count: null, tooMany: 0, error: null});
             askPatch();
         }
         drawPatch();
@@ -282,7 +288,11 @@ export function createViewer(container, handlers){
     }
     // The worker asked for the source's triangles (the latest ask replaces one still waiting there)
     function askPatch(){
-        if (!patch || !patch.source || !model.worker) return;
+        if (!patch || !patch.source) return;
+        if (!model.worker){
+            if (handlers.onPatchSource) handlers.onPatchSource({count: 0, tooMany: 0, error: "The model's worker stopped: reload the page."});
+            return;
+        }
         patch.seq++;
         model.worker.postMessage({type: "patch", seq: patch.seq, edits: patch.before, source: patch.source});
     }
@@ -334,7 +344,7 @@ export function createViewer(container, handlers){
     function dropPatchCopy(){
         // A copy needs only where it goes: placing more of an edit's copies may start before its source's answer
         const copy = patchCopy();
-        if (!copy || (patch.answer && !patch.answer.count)) return;
+        if (!copy || (patch.answer && (!patch.answer.count || patch.answer.tooMany || patch.answer.error))) return;
         if (patch.copies.length >= MAX_COPIES){
             if (handlers.onPatchCopies) handlers.onPatchCopies(patch.source, patch.copies, true);
             return;
@@ -2126,12 +2136,15 @@ export function createViewer(container, handlers){
         // The model at url, loaded whole, with what the task's boundary leaves out hidden (boundary: polygons of
         // rings, empty for none): answers {splats, frame, outside} (outside: how many the boundary hides)
         async load(url, onProgress, boundary){
-            const bytes = await fetchBytes(url, onProgress);
+            const bytes = await fetchBytes(url, onProgress, stopped.signal);
+            closed();
             // The positions as Apply reads them, before Spark takes the bytes (it may hand them to its worker)
             const positions = plyPositions(bytes);
             mesh = new SplatMesh({fileBytes: bytes, fileType: "ply"});
             scene.add(mesh);
             await mesh.initialized;
+            if (stopped.signal.aborted) mesh.dispose();  // made after the view's own dispose, or not ready for it then
+            closed();
             const n = mesh.packedSplats.numSplats;
             if (n !== positions.count) throw new Error("The trained model read as " + n + " splats, not the " + positions.count + " of its header.");
             ({xs, ys, zs} = positions);
@@ -2156,10 +2169,6 @@ export function createViewer(container, handlers){
         // The task's textured model (WebODM's GLB, at url) instead of splats, loaded whole: answers {triangles,
         // frame}. Its pieces are welded into one surface (meshEdits.js), which the edits then cut.
         async loadModel(url, onProgress){
-            // Closing the view while it loads stops the download and the worker, and adds nothing to the scene
-            const closed = () => {
-                if (stopped.signal.aborted) throw new Error("The view was closed.");
-            };
             const bytes = await fetchBytes(url, onProgress, stopped.signal, "The task's textured model is gone, or you may not edit it.");
             closed();
             const draco = new DRACOLoader().setDecoderPath(DRACO_DECODER);
@@ -2231,6 +2240,7 @@ export function createViewer(container, handlers){
                 event.preventDefault();
                 failed(event.message || "The model's worker stopped.");
                 model.worker = null;
+                askPatch();  // a source waiting for its answer is told that none comes
             };
             scene.add(gltf.scene);
             const n = surface.count;
