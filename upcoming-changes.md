@@ -10,7 +10,7 @@ other software. The plugin does that step.
 Each is decided with the user when its phase is planned or before the release it affects; once decided, it moves
 into its phase's section and leaves this list.
 
-None open.
+- Which findings of "Release review of the release after 0.6.0" go into it, and its version (0.7.0 proposed).
 
 ## Phases (current and upcoming)
 
@@ -101,7 +101,7 @@ Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix
   `splatnode.sh`, the three images as 0.3.1 and `latest`, each pulled without a login, the docs). The published
   zip's SHA-256 is `54b7e614...` (the same files as the release check's `e8befb7c...`, built from 1673901: only the
   zip's timestamps differ). Directory entry: branch `splatme-0.6.0` on the user's fork (37fb00e, from upstream's
-  `main`), draft pull request https://github.com/WebODM/WebODM-Plugins/pull/21. See "Release review of 0.6.0",
+  `main`), pull request https://github.com/WebODM/WebODM-Plugins/pull/21, merged 2026-12-03. See "Release review of 0.6.0",
   "Fixes from the release review of 0.6.0" and "Release check of 0.6.0".
 - Clone Patch on the 3D model (built 2026-11-29, branch `clone-patch`, merged): the selection, its depth, copies
   in Fill or Replace, Place More Copies, Update the Model. Unreleased, with WebODM 4.1.0's phase. See "30. Clone
@@ -911,6 +911,73 @@ anyone who may see the task, its file kept per task until the edits or the model
   frees the panel; the notice shows after a change and clears after Apply; Cancel stops an Apply and keeps the
   model; at 320 px the drawing controls stay in sight; a plain user who may not see the task gets the heading,
   the link back and the reason; no console error.
+
+### Release review of the release after 0.6.0 (done 2026-12-15; fixes: the user to choose)
+
+`main` at e369eaf against v0.6.0: only the Windows app work changed, the whole product read again by three readers
+(the plugin's Python, its pages, the splat node and its script); the release, the pins, the docs and the live sweep
+by hand. "checked": made to happen by a script against the real code, or confirmed again in the code; "read": from
+reading only. Tests: Ruff, ESLint, Jest 275, node 162, Django 242, the strict docs build, all passing. Live sweep
+(Dashboard, Tasks, Settings, Node Settings; `admin` and `testuser`; 320 and 1,280 px): no console error, no
+overflow, the admin page refused to the plain user, no token in a page.
+
+**High (the Windows app only)**
+- **A (checked)**: `convert` (`training.py`) waits in `subprocess.run`, which on the app blocks its only worker
+  process (Celery on eventlet): no heartbeat, and its timeout does nothing. A conversion over `STALE` (60 s) is taken
+  for a lost worker: a training is imported again up to its fourth loss, then fails; Update the Model on the splats
+  fails every time. `splat-tools.exe` took 168 s on a synthetic 236 MB model. Popen, polled, stderr to a file, and a
+  longer `STALE` on Windows for the other long steps (the export's PDAL, floaters, copies).
+- **B (checked)**: Windows refuses to replace a file that is open. A model being viewed or downloaded while a
+  training imports fails the training, or leaves the new `.rad` beside the old `.ply` (no longer continued or
+  edited). Retry with a deadline, put the old `.rad` back if a later replace fails, `drop_thumbnail` included.
+
+**Medium**
+- **C (checked, timed from the app's Python)**: `http://localhost:3100` takes 2 s a request on Windows (IPv6 first,
+  the node on IPv4 only), `127.0.0.1` 0.01 s: `docs/windows.md` (step 7, the table) and `node.html`'s help.
+- **D (checked)**: `docs/windows.md`'s Upgrade stops the node first, which skips the script's warning of a running
+  training, and a failed download leaves it stopped. The stop belongs to step 3 only.
+- **E (checked with stand-ins)**: a Windows program on port 3100 makes step 2 fail on every try (`port_in_use` sees
+  only WSL). A troubleshooting row: run it with `--port 3200`.
+- **F (checked)**: on every platform, `import_model` checks only for a cancel before it replaces the model, not that
+  it is still the job's run: a run given up can overwrite the newer one's. `update(task_id, run)` before it.
+- **G (checked in the code)**: a node's assigned GPU that is missing: with one GPU left the form has no GPU field to
+  change it; with more, any save clears it. Offer it as missing, send `gpu` only when changed.
+- **H (checked)**: New Task With Splats: a lost answer to the commit, never retried, tells the user to cancel, which
+  removes a task WebODM may be processing.
+- **I (checked)**: the model's Restore brush also shows a Clone Patch Fill's triangles left out on purpose: a doubled
+  surface, written by Update the Model too.
+- **J (checked)**: after an edit the model worker could not work out, pieces it never sent count as sent: the view
+  stays wrong.
+- **K (checked in the code)**: Use the Administrators' Defaults keeps the previous node's trainer: Save files
+  OpenSplat's options under a LichtFeld node.
+- **L (checked in the code)**: the model's Clone Patch: Place Copies right after a depth change uses the old depth's
+  answer; a source over the limit is then skipped without a word.
+- **M (checked in the code)**: a proxy's 502, 503 or 504 ends Update the Model's progress until a reload.
+- **N (checked)**: `splatnode.sh install` interrupted (Ctrl+C) while the node starts is not undone and shows no token.
+  `trap 'exit 130' INT TERM HUP`. The script is not in the image: no new node version.
+
+**Low**
+- Pages: **O** (checked in the code) the list's Place More Copies skips the panel's limits; **P** (checked) the Remove
+  brush takes a copy's far side; **Q** (read) an edit made during the save is lost when switching Splats and 3D Model;
+  **R** (read) the splats' download goes on after the view closes; **S** (read) a dead worker leaves the depth panel
+  working; **T** (checked in the code) the GPU field's help is out of date, and shows "NaN GB" without a memory size;
+  **U** (checked in the code) a floaters error's reason repeated.
+- Script: **V** (checked) `status` and `connect` print the LAN address when the node listens on 127.0.0.1.
+- Plugin: **W** (checked) Measure's 15 s limit does not stop PDAL on Windows; **X** (checked) two first Ignore Sky
+  trainings at once on Windows, one fails (a file named by the process id); **Y** (read) saving a thumbnail while the
+  old one is sent is a 500 on Windows.
+- Node, each needing a new node version, so for the next one: **Z** (checked) a trainer is left running if its
+  output thread can't start; **AA** (checked) `broken/` is never emptied.
+
+**Documentation**: `windows.md`: "one feature does not work" and "On the Splats tab it works" are false for larger
+models until A; the 11 GB is the node alone; Upgrade to say that trainings and downloads must be over. At the
+release: the version, the changelog's heading, Getting Started's Upgrade.
+
+**Found sound**: `try_lock`, imports and Ignore Sky on Windows; the prebuilt pages on 4.0.0 to 4.1.1 (by comparing
+the sources); permissions, CSRF, the token; Measure's plain path on Linux (three dev tasks); both zips (the Windows
+one only adds `public/build`); the pins (Ruff and Zensical minor versions behind; npm's moderate advisories are dev
+only, AF of 0.5.0). Not covered: continuing, New Task With Splats and automatic training live on the Windows app; the
+release workflow's changed job on a runner.
 
 ### Release check of 0.6.0 (done 2026-12-02: passed)
 
