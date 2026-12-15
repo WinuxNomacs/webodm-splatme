@@ -533,7 +533,7 @@ class Automation(APIView):
     def post(self, request):
         if is_true(request.data.get("reset")):
             training.reset_own_options(request.user)
-            return Response(self.describe(request))
+            return Response(with_node(request, self.describe(request)))
         try:
             training.set_own_options(request.user, request.data)
         except training.TrainingError as e:

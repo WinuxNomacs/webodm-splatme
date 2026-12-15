@@ -135,6 +135,26 @@ describe("Clone Patch", () => {
         expect(Math.max(...piece.uvs)).toBeCloseTo(0.3);
     });
 
+    // The brush over a copy at (x, y), seen from above or (from: -1) below
+    const brush = (op, x, y, from = 1) => ({type: "paint", op, strokes: [{points: [[x, y, 0]], radius: 3, view: [0, 0, from]}]});
+
+    test("in Fill, Restore puts back only what the copy placed, not a second surface on the one there", () => {
+        const surface = weld(grid(10, 0, (i, j) => i === 7 && j === 7));
+        const patch = edit(10, sourceOver(10, 1, 1, 4, 4), [{at: [7.5, 7.5, 0], normal: [0, 0, 1], turn: 0, raise: 0, mode: "fill"}]);
+        const placed = [...applyEdits(surface, [patch], applyShape).copies[0].kept];
+        expect([...applyEdits(surface, [patch, brush("restore", 7.5, 7.5)], applyShape).copies[0].kept]).toEqual(placed);
+        const removed = [patch, brush("delete", 7.5, 7.5)];
+        expect(applyEdits(surface, removed, applyShape).copied).toBe(0);
+        expect([...applyEdits(surface, [...removed, brush("restore", 7.5, 7.5)], applyShape).copies[0].kept]).toEqual(placed);
+    });
+
+    test("the Remove brush leaves a copy's triangles that face away from its view", () => {
+        const surface = weld(grid(10));
+        const patch = edit(10, sourceOver(10, 1, 1, 3, 3), [{at: [7, 7, 0], normal: [0, 0, 1], turn: 0, raise: 0, mode: "replace"}]);
+        expect(keptCount(applyEdits(surface, [patch, brush("delete", 7, 7, -1)], applyShape).copies[0].kept)).toBe(8);
+        expect(applyEdits(surface, [patch, brush("delete", 7, 7)], applyShape).copied).toBe(0);
+    });
+
     test("in Fill, keeps the copy only over the hole and its rim, and retextures the surface under the rest", () => {
         // A 1 m hole at (7, 7)
         const pieces = grid(10, 0, (i, j) => i === 7 && j === 7);

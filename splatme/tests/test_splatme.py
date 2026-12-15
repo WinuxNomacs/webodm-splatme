@@ -2316,6 +2316,9 @@ class TestSplatMe(BootTestCase):
         res = self.client.post(f"{API}/automation", {"reset": True}, format="json")
         self.assertFalse(res.data["own"])
         self.assertEqual(res.data["options"]["steps"], 30)
+        # Asked with ranges, as the page does: with the trainer of the node it goes back to
+        res = self.client.post(f"{API}/automation?ranges=1", {"reset": True}, format="json")
+        self.assertEqual(res.data["trainer"]["trainer_kind"], "opensplat")
 
     def test_a_task_processed_again_is_trained_again(self):
         task = make_task(self.user)

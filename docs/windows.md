@@ -11,7 +11,7 @@ in Docker, on Windows or elsewhere, follow [Getting Started](getting-started.md)
 
 - WebODM's Windows app 4.0.0 or later, in `C:\WebODM` (its default folder).
 - An NVIDIA GPU (GTX 10, GTX 16 or RTX 20 to RTX 50 series) with its driver: 570 or later; 560 or later for a GTX 10.
-- About 11 GB of free disk space.
+- About 11 GB of free disk space for the splat node, and room for your trainings.
 - [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/), with its WSL 2 engine (the default).
 - Ubuntu in WSL. In PowerShell:
 
@@ -92,10 +92,11 @@ Close WebODM and open it again. **You should see** **SplatMe** in the side menu.
 
 On **SplatMe → Node Settings**, press **Add a Splat Node** and enter:
 
-- **Node Address**, with step 2's port (not the address the script printed):
+- **Node Address**, with step 2's port (not the address the script printed, nor `localhost`, which Windows answers
+  2 seconds slower):
 
     ```
-    http://localhost:3100
+    http://127.0.0.1:3100
     ```
 
 - **Token**: the one from step 2.
@@ -112,12 +113,13 @@ On **SplatMe → Tasks**, press **Train Splats** on a task, choose the **Draft**
 **Update the Model** on the **3D Model** tab of SplatMe's Edit page: it needs Node.js, which the Windows app does not
 include, so edits of WebODM's textured model can be made there but not applied. On the **Splats** tab it works.
 
-
 ## Upgrade
+
+Upgrade when no training runs and no model is being downloaded.
 
 - **SplatMe**: delete it on **Administration → Plugins** (its row's bin), then repeat steps 5 and 6 with the new zip.
   Settings and trainings are kept.
-- **The splat node**: in Ubuntu, `docker stop splatnode`, then step 3's last command.
+- **The splat node**: in Ubuntu, step 3's last command. The node stays on this PC only.
 - **WebODM**: after updating the app, run step 4 again, as the update may remove splat-tools.
 
 ## If Something Goes Wrong
@@ -125,8 +127,10 @@ include, so edits of WebODM's textured model can be made there but not applied. 
 | What you see | What to do |
 |---|---|
 | `docker` is not found in Ubuntu, or does not answer | Start Docker Desktop and check its WSL integration (step 1) |
+| "ports are not available" in step 2 | A Windows program uses the port: run step 2 again with ` --port 3200` at the end of its command, and use that port in step 7 |
 | "ports are not available" in step 3 | Run step 3 again: Docker Desktop had not freed the port yet |
 | The token is lost | In Ubuntu: `grep SPLATNODE_TOKEN ~/splatnode/.env` |
-| The node does not answer in WebODM | Start Docker Desktop: the node starts with it. Check the address is `http://localhost:` and step 2's port |
+| The node does not answer in WebODM | Start Docker Desktop: the node starts with it, unless it was stopped by hand (then run step 3's last command). Check that the address is `http://127.0.0.1:` and step 2's port |
 | SplatMe's pages are empty | The Docker zip is installed: delete SplatMe, then repeat steps 5 and 6 |
 | A training fails with "splat-tools is not available" | Repeat step 4, then train again |
+| "Waiting for the task's model to be closed" | Windows can't replace a model in use: close the pages that show it, or let its download end |

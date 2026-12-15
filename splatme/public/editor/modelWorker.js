@@ -68,6 +68,7 @@ function work(){
                 self.postMessage({type: "result", seq, ...answer}, transfer);
             } catch (e){
                 console.error(e);  // with its stack, for the developer tools; the page shows its message
+                forgetSent();
                 self.postMessage({type: "error", seq, message: String(e && e.message || e)});
             }
             continue;
@@ -191,6 +192,11 @@ function atlasOut(atlas, transfer){
     if (!atlas) return null;
     transfer.push(atlas.piece.positions.buffer, atlas.piece.uvs.buffer, atlas.piece.indices.buffer, atlas.rgba.buffer);
     return {positions: atlas.piece.positions, uvs: atlas.piece.uvs, indices: atlas.piece.indices, width: atlas.width, height: atlas.height, rgba: atlas.rgba};
+}
+
+// An answer that failed part way counted as sent what the view never got: the next one sends all of it
+function forgetSent(){
+    Object.assign(model, {sentIndices: [], sentCorners: [], sentCopies: undefined, sent: new Map(), moved: true});
 }
 
 // The edits' result for the view: what each piece draws (its triangles' corners, and its corners' places when the
