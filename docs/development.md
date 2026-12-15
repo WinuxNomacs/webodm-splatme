@@ -6,6 +6,13 @@ mounted, on http://localhost:8008. The repository's
 [CLAUDE.md](https://github.com/WinuxNomacs/webodm-splatme/blob/main/CLAUDE.md) has the layout of the code, the
 dev environment, and how to run the checks (Ruff, ESLint, Jest, the splat node's tests and the Django tests).
 
+## The Release Zips
+
+`dev/build-zip.sh` builds `dist/splatme-<version>.zip` from a commit, without the page scripts, which WebODM builds
+itself. `dev/build-zip.sh --windows` also builds `dist/splatme-<version>-windows.zip` for
+[WebODM's Windows app](windows.md), which has no webpack: the same files with `public/build`, built in the WebODM image
+that `dev/webodm.sh` pins.
+
 ## This Documentation
 
 The pages are Markdown in `docs/`, built into this site by [Zensical](https://zensical.org/), pinned in

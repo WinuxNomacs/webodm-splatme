@@ -109,6 +109,9 @@ On **SplatMe → Tasks**, press **Train Splats** on a task, choose the **Draft**
 
 ## What Does Not Work
 
+**Update the Model** on the **3D Model** tab of SplatMe's Edit page: it needs Node.js, which the Windows app does not
+include, so edits of WebODM's textured model can be made there but not applied. On the **Splats** tab it works.
+
 
 ## Upgrade
 

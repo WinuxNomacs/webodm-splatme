@@ -3,6 +3,13 @@
 The plugin's versions (`splatme/manifest.json`). The splat node has its own version (`node/splatnode.py`), named
 where a release needs a newer one.
 
+## Unreleased
+
+- **WebODM's native Windows app** (experimental): SplatMe runs on it with a splat node in Docker Desktop, set up step
+  by step in [WebODM's Windows App](https://winuxnomacs.github.io/webodm-splatme/windows/). It has a zip of its own,
+  `splatme-<version>-windows.zip`, with the pages' scripts built, and `splat-tools` is added to the app by hand. Update
+  the Model on the 3D model does not work there. Before, SplatMe did not load on it.
+
 ## 0.6.0 (2026-12-02)
 
 Clone Patch on the splats and on the 3D model, GTX 10 series GPUs, and several GPUs on one machine. Works on WebODM
