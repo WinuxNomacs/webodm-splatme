@@ -488,7 +488,10 @@ def make_model(task_id, run, task, found, work):
     env = {**os.environ, "WEBODM_DIR": str(settings.BASE_DIR)}
     log = os.path.join(work, "node.log")
     with open(log, "wb") as output:
-        process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+        try:
+            process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+        except FileNotFoundError:
+            raise ModelError("This WebODM has no Node.js (its Windows app does not include it), which Update the Model needs.") from None
         deadline = time.time() + NODE_TIMEOUT
         try:
             while process.poll() is None:

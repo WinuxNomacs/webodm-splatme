@@ -2,6 +2,7 @@
 Tests of the SplatMe plugin: it registers, and it trains a task's splats through a splat node (a stand-in
 here, tests/fake_node.py; WebODM's tests run a worker's job inside the request that starts it).
 """
+import ast
 import fcntl
 import io
 import json
@@ -3186,6 +3187,25 @@ class TestSplatMe(BootTestCase):
         # A deleted task's go with it
         training.removed(task.id)
         self.assertFalse(os.path.exists(training.download_dir(task.id)))
+
+    def test_the_plugin_loads_without_the_modules_windows_lacks(self):
+        # WebODM's Windows app: an import of one of these at a module's top level stops the whole plugin there
+        unix_only = {"fcntl", "grp", "pty", "pwd", "resource", "termios"}
+        folder = os.path.dirname(training.__file__)
+        for name in (n for n in os.listdir(folder) if n.endswith(".py")):
+            with open(os.path.join(folder, name)) as f:
+                tree = ast.parse(f.read())
+            for node in tree.body:
+                names = [a.name for a in node.names] if isinstance(node, ast.Import) else []
+                names += [node.module] if isinstance(node, ast.ImportFrom) else []
+                self.assertFalse(unix_only & set(names), name)
+
+    def test_updating_the_model_without_node_says_so(self):
+        task, _, _ = self.trained_task()
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(meshes, "node_command", lambda: ["no-such-node"]), \
+                mock.patch.object(meshes, "original", lambda task, name: name), \
+                self.assertRaisesRegex(meshes.ModelError, "has no Node.js"):
+            meshes.make_model(str(task.id), "run", task, [], work)
 
     def test_an_apply_that_waits_in_the_workers_queue_is_queued_again_not_failed(self):
         task, _, _ = self.trained_task()

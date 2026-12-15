@@ -12,7 +12,6 @@ A job's own worker job exports the task and sends it to the node, then ends. Whi
 for all the trainings, the follower (follow_node), follows them; when one is trained, a worker job of its own
 imports the model. So the trainings waiting in the node's queue take one place in WebODM's worker, not one each.
 """
-import fcntl
 import io
 import json
 import logging
@@ -2035,6 +2034,25 @@ def download_dir(task_id):
     return get_plugins_persistent_path(NAME, DOWNLOADS, str(task_id))
 
 
+def try_lock(file):
+    """
+    Takes the lock on an open file, which closing the file lets go. Raises BlockingIOError while another holds it.
+    Each system's module is imported here: the other's has neither, and the plugin must load on both.
+    """
+    if os.name == "nt":  # WebODM's Windows app
+        import msvcrt
+
+        file.seek(0)  # the lock is on the file's first byte, which need not exist
+        try:
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        except PermissionError as e:
+            raise BlockingIOError(*e.args) from None
+    else:
+        import fcntl
+
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def clear_downloads():
     """Removes the downloads not asked for in DOWNLOAD_KEEP and the work folders a stopped server left."""
     parent = get_plugins_persistent_path(NAME, DOWNLOADS)
@@ -2078,7 +2096,7 @@ def edited_model(task):
         deadline = time.time() + DOWNLOAD_WAIT
         while True:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try_lock(lock)
                 break
             except BlockingIOError:
                 if time.time() > deadline:
@@ -2097,7 +2115,10 @@ def edited_model(task):
                 shutil.rmtree(work, ignore_errors=True)
             for name in os.listdir(folder):
                 if name.endswith(".ply") and os.path.join(folder, name) != path:
-                    os.remove(os.path.join(folder, name))  # one being sent stays readable until it is closed
+                    try:
+                        os.remove(os.path.join(folder, name))  # one being sent stays readable until it is closed
+                    except PermissionError:
+                        pass  # Windows does not remove a file being sent: clear_downloads does, later
         os.utime(path)  # asked for now: see clear_downloads
         return open(path, "rb")
 
