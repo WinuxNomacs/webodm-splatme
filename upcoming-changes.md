@@ -10,7 +10,7 @@ other software. The plugin does that step.
 Each is decided with the user when its phase is planned or before the release it affects; once decided, it moves
 into its phase's section and leaves this list.
 
-- Which findings of "Release review of the release after 0.6.0" go into it, and its version (0.7.0 proposed).
+None open.
 
 ## Phases (current and upcoming)
 
@@ -912,7 +912,21 @@ anyone who may see the task, its file kept per task until the edits or the model
   model; at 320 px the drawing controls stay in sight; a plain user who may not see the task gets the heading,
   the link back and the reason; no console error.
 
-### Release review of the release after 0.6.0 (done 2026-12-15; fixes: the user to choose)
+### Fixes from the release review of 0.7.0 (built 2026-12-15)
+
+All but Z and AA, which need a new splat node version (the user's choice; with the next one), on branch `fixes-0.7.0`,
+each with a test seen failing on the code before where the code can be tested (Django, Jest, the node's):
+- The plugin (A, B, F, W, X, Y): `convert` polls splat-tools, its errors in a file; `JOB_STALE` (600 s on Windows) for a
+  job's own steps, `STALE` for the follower; `when_closed` and `put_in_place` wait up to 15 minutes for a file open on
+  Windows, `replace_files` keeps hard links to what it replaces and puts it back; `taskkill` for PDAL's .bat. Run in the
+  app's own Python under eventlet with the real splat-tools: a 1.2 GB model converted in 149 s with 149 one-second
+  beats, stopped at its timeout, and an open model waited for, then put back.
+- The pages (G to M, O to U): `Upload.commit` asks WebODM for the task before a second commit; `placed` in a copy;
+  `forgetSent` in the model's worker. Looked at live: the GPU form (simulated nodes), Clone Patch and the tab switch on
+  a copy of the check task. By reading only: M, R and S.
+- The script (N, V), not in the node's image: node 0.3.1 stays. The docs (C, D, E), the version, the changelog.
+
+### Release review of 0.7.0 (done 2026-12-15; fixes: all but Z and AA, the user's choice 2026-12-15)
 
 `main` at e369eaf against v0.6.0: only the Windows app work changed, the whole product read again by three readers
 (the plugin's Python, its pages, the splat node and its script); the release, the pins, the docs and the live sweep

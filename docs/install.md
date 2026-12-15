@@ -55,7 +55,7 @@ Between trainings: a training running during an upgrade picks up again or fails 
 - **The splat node**: `curl -fsSL …/splatnode.sh | bash -s upgrade` (the same address as above) downloads the
     newest image, restarts the node keeping its jobs, token and port, and
     deletes the previous image. While the node trains it asks first, as the restart fails that training; with no
-    terminal to ask on it stops (`upgrade --force` goes on). SplatMe 0.6.0 trains on a node of version 0.2.0 or
+    terminal to ask on it stops (`upgrade --force` goes on). SplatMe 0.7.0 trains on a node of version 0.2.0 or
     later; 0.2.3 adds Grow Until and datasets over 2 GB, 0.3.0 continuing a model the other trainer made, and 0.3.1
     choosing its GPU on a machine with several.
     **Test Connection** says what an older node lacks.

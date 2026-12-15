@@ -3,12 +3,27 @@
 The plugin's versions (`splatme/manifest.json`). The splat node has its own version (`node/splatnode.py`), named
 where a release needs a newer one.
 
-## Unreleased
+## 0.7.0 (2026-12-15)
+
+SplatMe on WebODM's native Windows app, and fixes. Works on WebODM 4.0.0 and later, tested on 4.1.1. The splat node is
+unchanged (0.3.1).
 
 - **WebODM's native Windows app** (experimental): SplatMe runs on it with a splat node in Docker Desktop, set up step
   by step in [WebODM's Windows App](https://winuxnomacs.github.io/webodm-splatme/windows/). It has a zip of its own,
   `splatme-<version>-windows.zip`, with the pages' scripts built, and `splat-tools` is added to the app by hand. Update
   the Model on the 3D model does not work there. Before, SplatMe did not load on it.
+- A training whose worker was taken for lost no longer replaces the model of the run that took over.
+- **New Task With Splats**: when WebODM's last answer is lost, SplatMe asks it whether the task has started instead of
+  reporting files that did not go.
+- **Edit Splats**: on the 3D model, Restore no longer puts a second surface over the one a Clone Patch filled round,
+  the Remove brush no longer takes a copy's far side, and no copy is placed from a depth still being worked out. The
+  view recovers after an edit it could not show, a change made just before switching tabs is kept, and Update the
+  Model's progress goes on when WebODM restarts behind a proxy.
+- **SplatMe → Node Settings**: an assigned GPU that is missing stays assigned until another is chosen, and can be
+  changed when one GPU is left.
+- **SplatMe → Settings**: Use the Administrators' Defaults shows the options of their node's trainer.
+- `splatnode.sh install` stopped with Ctrl+C is undone, so it can be run again, and `status` gives a node kept on its
+  own machine the address 127.0.0.1.
 
 ## 0.6.0 (2026-12-02)
 
