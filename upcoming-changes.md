@@ -31,7 +31,8 @@ None open.
 
 Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix with Straighten's), AF
 (minimatch), and a test of Ignore Sky's mask mode. SplatMe supports WebODM 4.0.0 and later (the user, 2026-11-28):
-`webodmMinVersion` is 4.0.0 again on `main`, unreleased.
+`webodmMinVersion` is 4.0.0, released with 0.6.0.
+From the 0.7.0 review: Z and AA, with the next splat node version.
 
 **Then**
 
@@ -99,7 +100,7 @@ Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix
   review's fixes; splat node 0.3.1 unchanged. Tag `v0.7.0` on 1eaa6cb, Release run 49629954635 succeeded (both zips,
   `splatnode.sh`, the docs). The published `splatme-0.7.0.zip` is SHA-256 `a29cce1a...`, the Windows one `5bbb161b...`:
   the same contents as the zips the release check tested, packed again. Directory entry: branch `splatme-0.7.0` on the
-  user's fork (245b536, from upstream's `main`), its pull request the user's to open. See "Release review of 0.7.0",
+  user's fork (245b536, from upstream's `main`), pull request https://github.com/WebODM/WebODM-Plugins/pull/25, merged 2026-12-15. See "Release review of 0.7.0",
   "Fixes from the release review of 0.7.0" and "Release check of 0.7.0".
 - Release 0.6.0 (released 2026-12-02): Clone Patch on the splats and the model, the legacy node for GTX 10, several
   GPUs; node 0.3.1; WebODM 4.0.0 or later, tested on 4.1.1. Run by hand 47009225336 built the three images (the
