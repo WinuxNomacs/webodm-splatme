@@ -912,7 +912,7 @@ anyone who may see the task, its file kept per task until the edits or the model
   model; at 320 px the drawing controls stay in sight; a plain user who may not see the task gets the heading,
   the link back and the reason; no console error.
 
-### Release check of 0.7.0 (2026-12-15: the upgrade passed; the Windows app still to check)
+### Release check of 0.7.0 (done 2026-12-15: passed, the Windows app included)
 
 `dist/splatme-0.7.0.zip` from 921827a, SHA-256 `6287f45a...`, on a throwaway WebODM 4.1.1 (`rehearse.sh`, the Brighton
 Beach task copied twice), and the published node 0.3.1 throughout (its image's inputs are unchanged since v0.6.0). 0.6.0
@@ -930,7 +930,12 @@ later. Its output was filtered out, so the cause is not known; `rehearse.sh` now
 
 The Windows zip (SHA-256 `df64c6e6...`, the same files plus seven in `public/build`): in the app (WebODM 4.1.0) 0.6.0's
 build was deleted and 0.7.0 sent through Administration's plugin page: "SplatMe installed successfully", its files the
-zip's. A Draft there: to do once the app has been restarted.
+zip's. After the user restarted the app, on a copy of
+the Brighton Beach task (18 photos) and the user's own node (0.3.1, `splatnode.sh`, port 3100): a Draft completed in 66 s
+(49 s of training), shown in View in 3D and on the Tasks page. Continue to 4,000 steps completed too, its model replaced
+while a slow download of the old one ran; that download arrived intact (it was not shown that Windows still held the file
+open then, so the wait for an open file is checked only by the review's run in the app's Python). The test task and
+its project were deleted. Not checked on the app: New Task With Splats, automatic training.
 
 ### Fixes from the release review of 0.7.0 (built 2026-12-15)
 
