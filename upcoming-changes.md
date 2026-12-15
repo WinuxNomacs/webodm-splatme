@@ -95,6 +95,12 @@ Small items left from the 0.5.0 reviews: I (a pinch adds a Measure point; to fix
 - SplatMe on WebODM's native Windows app, with the splat node in Docker Desktop (asked and built 2026-12-15, branch
   `windows-app`): the walkthrough `docs/windows.md`, `dev/build-zip.sh --windows` and its zip in the release, and the
   fixes it needed (tests in `test_splatme.py`). Unreleased. See "27. Native Windows support", B.
+- Release 0.7.0 (released 2026-12-15): SplatMe on WebODM's native Windows app, with a zip of its own, and the release
+  review's fixes; splat node 0.3.1 unchanged. Tag `v0.7.0` on 1eaa6cb, Release run 49629954635 succeeded (both zips,
+  `splatnode.sh`, the docs). The published `splatme-0.7.0.zip` is SHA-256 `a29cce1a...`, the Windows one `5bbb161b...`:
+  the same contents as the zips the release check tested, packed again. Directory entry: branch `splatme-0.7.0` on the
+  user's fork (245b536, from upstream's `main`), its pull request the user's to open. See "Release review of 0.7.0",
+  "Fixes from the release review of 0.7.0" and "Release check of 0.7.0".
 - Release 0.6.0 (released 2026-12-02): Clone Patch on the splats and the model, the legacy node for GTX 10, several
   GPUs; node 0.3.1; WebODM 4.0.0 or later, tested on 4.1.1. Run by hand 47009225336 built the three images (the
   legacy one on a runner for the first time); tag `v0.6.0` on bbcae46, Release run 47020168361 succeeded (the zip,
