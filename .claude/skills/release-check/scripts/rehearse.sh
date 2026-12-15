@@ -150,8 +150,10 @@ EOF
     echo "  imported: idle $IDLE, upgraded under $UNDER"
 
     step "2. The node of $RC_OLD, by its own splatnode.sh"
-    (cd "$RC_DIR" && env "${NODE_ENV[@]}" setsid -w bash old/splatnode.sh install --webodm smz-webapp </dev/null 2>&1) \
-        | { grep -E 'runs|trains on|has this node' || true; } | sed 's/^/  /'
+    local installed
+    installed="$(cd "$RC_DIR" && env "${NODE_ENV[@]}" setsid -w bash old/splatnode.sh install --webodm smz-webapp </dev/null 2>&1)" \
+        || { printf '%s\n' "$installed" | sed 's/Token: .*/Token: [REDACTED]/' | tail -20; fail "the node of $RC_OLD was not installed (its output is above)"; }
+    printf '%s\n' "$installed" | { grep -E 'runs|trains on|has this node' || true; } | sed 's/^/  /'
 
     step "3. On $RC_OLD: a training to completion, the settings, a browser's cache, a longer training"
     api POST "task/$IDLE/train" '{"steps":1500,"image_size":800}' | cut -c1-40

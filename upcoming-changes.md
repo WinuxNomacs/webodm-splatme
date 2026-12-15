@@ -912,6 +912,26 @@ anyone who may see the task, its file kept per task until the edits or the model
   model; at 320 px the drawing controls stay in sight; a plain user who may not see the task gets the heading,
   the link back and the reason; no console error.
 
+### Release check of 0.7.0 (2026-12-15: the upgrade passed; the Windows app still to check)
+
+`dist/splatme-0.7.0.zip` from 921827a, SHA-256 `6287f45a...`, on a throwaway WebODM 4.1.1 (`rehearse.sh`, the Brighton
+Beach task copied twice), and the published node 0.3.1 throughout (its image's inputs are unchanged since v0.6.0). 0.6.0
+installed with its node: a training completed, the three saved settings, a longer training started. The plugin
+upgraded to 0.7.0 under it (refused over the installed one, deleted, sent again): after the restart the record stood
+still, one `revive` took it over, it completed. Settings and token unchanged; the browser that visited before loaded
+`main.js?v=0.7.0` and the new bundles from the network. Continue completed. `splatnode.sh upgrade` (the new script)
+with no terminal while training: refused naming `--force`, exit 1, files unchanged; once idle: "The splat node runs
+version 0.3.1 (it was 0.3.1). Its jobs and token are kept." Then Continue, the node busy with no error, a second
+training queued, the worker restarted mid-training and taken over, both completed; the pages without console errors.
+Logs: only the takeovers. Cleaned: the throwaway's containers, volumes and networks, the node, the scratch folder.
+
+A first run stopped at the install of 0.6.0's node by 0.6.0's `splatnode.sh`; the same command worked by hand a minute
+later. Its output was filtered out, so the cause is not known; `rehearse.sh` now prints it when that step fails.
+
+The Windows zip (SHA-256 `df64c6e6...`, the same files plus seven in `public/build`): in the app (WebODM 4.1.0) 0.6.0's
+build was deleted and 0.7.0 sent through Administration's plugin page: "SplatMe installed successfully", its files the
+zip's. A Draft there: to do once the app has been restarted.
+
 ### Fixes from the release review of 0.7.0 (built 2026-12-15)
 
 All but Z and AA, which need a new splat node version (the user's choice; with the next one), on branch `fixes-0.7.0`,
