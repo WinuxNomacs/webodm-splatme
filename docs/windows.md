@@ -7,24 +7,45 @@ in Docker, on Windows or elsewhere, follow [Getting Started](getting-started.md)
 **This is experimental**: the app lacks some of the programs SplatMe uses, so one is added by hand (step 4) and
 [one feature does not work](#what-does-not-work).
 
+## Where to Type the Commands
+
+This page uses two terminals, and each command says which one it goes in. A command typed in the other one fails.
+
+- **PowerShell** is Windows' own. Open the Start menu, type `PowerShell` and open **Windows PowerShell**. Step 1
+  needs it as administrator: right-click it and choose **Run as administrator**.
+- **Ubuntu** is Linux, running in WSL; step 1 installs it. Open the Start menu, type `Ubuntu` and open **Ubuntu**.
+  From a PowerShell window, `wsl -d Ubuntu` turns it into an Ubuntu terminal too (plain `wsl` may open Docker
+  Desktop's own Linux instead).
+
+Tell them apart by the prompt, the text before the cursor:
+
+| Terminal | Its prompt looks like |
+|---|---|
+| PowerShell | `PS C:\Users\you>` |
+| Ubuntu | `you@PC:~$` |
+
+In Ubuntu, paste with a right-click or **Ctrl+Shift+V**. When it asks for your password, nothing appears as you
+type: that is normal, type it and press Enter. Type `exit` or close the window to leave it.
+
 ## 1. Check What You Need
 
 - WebODM's Windows app 4.0.0 or later, in `C:\WebODM` (its default folder).
 - An NVIDIA GPU (GTX 10, GTX 16 or RTX 20 to RTX 50 series) with its driver: 570 or later; 560 or later for a GTX 10.
 - About 11 GB of free disk space for the splat node, and room for your trainings.
 - [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/), with its WSL 2 engine (the default).
-- Ubuntu in WSL. In PowerShell:
+- Ubuntu in WSL. In PowerShell, run as administrator:
 
     ```powershell
     wsl --install -d Ubuntu
     ```
 
-    Restart the PC if it asks, then open **Ubuntu** from the Start menu and choose a user name and password.
+    Restart the PC if it asks, then [open **Ubuntu**](#where-to-type-the-commands) and choose a user name and
+    password.
 
 - Docker in Ubuntu: in Docker Desktop, **Settings → Resources → WSL Integration**, turn on **Ubuntu**, then
   **Apply**.
 
-Check it all, in Ubuntu:
+Check it all, in [Ubuntu](#where-to-type-the-commands):
 
 ```bash
 docker run --rm --gpus all ubuntu nvidia-smi -L
@@ -126,6 +147,9 @@ Upgrade when no training runs and no model is being downloaded.
 
 | What you see | What to do |
 |---|---|
+| "A parameter cannot be found that matches parameter name 'fsSL'", or "The term 'sed' is not recognized" | The command went into PowerShell: [open Ubuntu](#where-to-type-the-commands) and run it there |
+| "=: command not found" in step 4 | The command went into Ubuntu: run it in PowerShell |
+| **Ubuntu** is not in the Start menu | Step 1's `wsl --install -d Ubuntu` did not finish: restart the PC and run it again, in PowerShell as administrator |
 | `docker` is not found in Ubuntu, or does not answer | Start Docker Desktop and check its WSL integration (step 1) |
 | "ports are not available" in step 2 | A Windows program uses the port: run step 2 again with ` --port 3200` at the end of its command, and use that port in step 7 |
 | "ports are not available" in step 3 | Run step 3 again: Docker Desktop had not freed the port yet |
