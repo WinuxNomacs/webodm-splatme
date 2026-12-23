@@ -93,6 +93,12 @@ From the 0.7.0 review: Z and AA, with the next splat node version.
 
 **Done**
 
+- Docs published apart from releases (asked and built 2026-12-22, branch `docs-publishing`): `.github/workflows/docs.yml`
+  publishes the `docs` branch (a push to it that changes the site, by hand, or called by the release), refusing a
+  branch without the latest release tag; `release.yml` merges its tag into `docs` (job `docs-branch`) and calls it.
+  The user's decisions: a push to `docs` publishes; Claude pushes `docs` for a correction without asking and
+  reports after (repo `CLAUDE.md`). Set up on GitHub by the user: the `github-pages` environment allows the `docs`
+  branch. The first use: the Windows page's terminals (b05d5bd).
 - SplatMe on WebODM's native Windows app, with the splat node in Docker Desktop (asked and built 2026-12-15, branch
   `windows-app`): the walkthrough `docs/windows.md`, `dev/build-zip.sh --windows` and its zip in the release, and the
   fixes it needed (tests in `test_splatme.py`). Unreleased. See "27. Native Windows support", B.

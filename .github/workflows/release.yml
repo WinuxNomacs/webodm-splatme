@@ -4,6 +4,8 @@
 # Runs only for a pushed tag v<the plugin's version> (as in splatme/manifest.json), or by hand (Actions > Release >
 # Run workflow), never for an ordinary push or a pull request. By hand it builds all three and publishes nothing,
 # unless "Push the splat node's image" or "Publish the documentation" is ticked.
+# The documentation is published from the docs branch (docs.yml), which a release brings to its tag; a correction
+# to the docs is published without a release, by a push to that branch.
 name: Release
 
 on:
@@ -16,7 +18,7 @@ on:
         type: boolean
         default: false
       publish_docs:
-        description: "Publish the documentation site to GitHub Pages"
+        description: "Publish the documentation site (the docs branch) to GitHub Pages"
         type: boolean
         default: false
 
@@ -326,42 +328,45 @@ jobs:
             fi
           done
 
-  docs:
-    name: The documentation site
+  docs-branch:
+    name: The docs branch brought to the release
+    # After the release's files are up: the docs it brings fetch them
+    needs: plugin
+    if: ${{ !cancelled() && needs.plugin.result == 'success' && github.ref_type == 'tag' }}
     runs-on: ubuntu-24.04
-    # It took 2 minutes (2026-11-28)
-    timeout-minutes: 20
+    timeout-minutes: 10
+    permissions:
+      contents: write  # to push the docs branch
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        # Its credentials kept (the default): this job pushes the docs branch, the only push in the release. A push
+        # with this token starts no workflow, so the docs job below publishes
         with:
-          persist-credentials: false  # nothing pushes with git
-      - name: Build the site
+          fetch-depth: 0  # the docs branch's history, to merge
+      - name: Merge the tag into the docs branch
         run: |
-          # The runner's own Python (3.12); Zensical and what it pulls in, as locked with hashes
-          python3 -m venv /tmp/docs
-          /tmp/docs/bin/pip install --require-hashes --no-deps -r docs/requirements.txt
-          # Strict (zensical.toml): a broken link or anchor fails the build
-          /tmp/docs/bin/zensical build --clean
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
-        with:
-          path: site
+          # The docs branch is the published docs: the tag's, plus any correction made on it since that main does
+          # not have yet (a fast-forward when there is none). A conflict ends the job: merge by hand, push the docs
+          # branch, and its own workflow publishes
+          if ! git fetch origin docs; then
+            echo "::notice::No docs branch yet: made from $GITHUB_REF_NAME."
+            git push origin "HEAD:refs/heads/docs"
+            exit 0
+          fi
+          git checkout -B docs FETCH_HEAD
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            merge --no-edit -m "Merge $GITHUB_REF_NAME into docs" "$GITHUB_SHA"
+          git push origin docs
+          echo "The docs branch is at $(git rev-parse --short HEAD), with $GITHUB_REF_NAME." >> "$GITHUB_STEP_SUMMARY"
 
-  docs-deploy:
-    name: Publish the documentation
-    # With the release: once its files are up, so the docs' commands fetch what they describe
-    needs: [docs, plugin]
-    # The status checks stand in for the default success(), which is false when a job further up was skipped (the
-    # image's publish, on a run by hand that pushes no image)
-    if: ${{ !cancelled() && needs.docs.result == 'success' && needs.plugin.result == 'success' && (github.ref_type == 'tag' || inputs.publish_docs) }}
-    runs-on: ubuntu-24.04
-    # It took under a minute (2026-11-28)
-    timeout-minutes: 15
+  docs:
+    name: The documentation
+    # On a tag, once the docs branch has the release; by hand, with "Publish the documentation", the docs branch
+    # as it is (after the images are built, as before: the plugin job waits for them)
+    needs: [plugin, docs-branch]
+    if: ${{ !cancelled() && needs.plugin.result == 'success' && (needs.docs-branch.result == 'success' || (needs.docs-branch.result == 'skipped' && inputs.publish_docs)) }}
     permissions:
+      contents: read
       pages: write     # to deploy to Pages
       id-token: write  # to verify the deployment's origin
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1
-        id: deployment
+    uses: ./.github/workflows/docs.yml
