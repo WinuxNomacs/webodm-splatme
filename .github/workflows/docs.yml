@@ -1,0 +1,76 @@
+# The documentation site on GitHub Pages, published from the docs branch, apart from a release: a correction to
+# the docs (the code is fine, a page is unclear) goes out without one.
+# The docs branch holds the published docs: the latest release's, plus corrections committed there since (and
+# merged into main). Documentation of features not yet released stays on main until their release, which merges
+# its tag into the docs branch (release.yml) and publishes through this workflow.
+# Runs for a push to the docs branch that changes the site, by hand (Actions > Documentation > Run workflow), or
+# called by the release. Whatever starts it, it publishes the docs branch.
+name: Documentation
+
+on:
+  push:
+    branches: [docs]
+    paths:
+      - "docs/**"
+      - zensical.toml
+      - CHANGELOG.md  # the Changelog page includes it
+      - .github/workflows/docs.yml
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# One deployment at a time, the last one wins: they publish the same branch
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: The documentation site
+    runs-on: ubuntu-24.04
+    # It took 2 minutes (2026-11-28)
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: docs
+          fetch-depth: 0  # the tags, for the check below
+          persist-credentials: false  # nothing pushes with git
+      - name: The docs branch has the latest release
+        run: |
+          # A docs branch behind the latest release would publish the previous release's docs over it
+          latest="$(git tag --list 'v*' --sort=-v:refname | head -n 1)"
+          if [ -n "$latest" ] && ! git merge-base --is-ancestor "$latest" HEAD; then
+            echo "::error::The docs branch does not contain $latest, the latest release: merge the tag into it (git merge $latest on docs), then push it."
+            exit 1
+          fi
+          echo "Publishing the docs branch at $(git rev-parse --short HEAD), which contains ${latest:-no release}." >> "$GITHUB_STEP_SUMMARY"
+      - name: Build the site
+        run: |
+          # The runner's own Python (3.12); Zensical and what it pulls in, as locked with hashes
+          python3 -m venv /tmp/docs
+          /tmp/docs/bin/pip install --require-hashes --no-deps -r docs/requirements.txt
+          # Strict (zensical.toml): a broken link or anchor fails the build
+          /tmp/docs/bin/zensical build --clean
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
+        with:
+          path: site
+
+  deploy:
+    name: Publish the documentation
+    needs: build
+    runs-on: ubuntu-24.04
+    # It took under a minute (2026-11-28)
+    timeout-minutes: 15
+    permissions:
+      pages: write     # to deploy to Pages
+      id-token: write  # to verify the deployment's origin
+    # The github-pages environment allows the docs branch, main (a run by hand) and v* tags (the release)
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1
+        id: deployment
