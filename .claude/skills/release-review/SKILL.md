@@ -59,6 +59,9 @@ that makes it happen.
 - The README introduces SplatMe (its splash image and thanks included) and links to Getting Started and the
   docs, no more.
 - Links and anchors resolve (`.venv/bin/zensical build` is strict), screenshots show the current pages.
+- Corrections published on the `docs` branch since the last release are all in `main`
+  (`git log main..origin/docs -- docs` shows none): the release merges its tag into `docs`, and a correction left
+  out of `main` would be published only until a later release changes that page.
 
 ## 5. A live sweep
 

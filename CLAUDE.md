@@ -109,11 +109,12 @@ it short; edit in place.
   `node/splatnode.sh` (which the docs fetch from `releases/latest`) to a GitHub release, and pushes the node's three images, `ghcr.io/winuxnomacs/splatme-node` (OpenSplat), `splatme-node-legacy` (its
   `legacy.args` build) and `splatme-node-lichtfeld` (a matrix in one job, each pushed under `run-<run id>`; once all
   are built the `publish` job checks each pulls without a login, then gives them the node's own version and `latest`: a new package may start private on ghcr.io;
-  0.5.0's run 46099629137 created `splatme-node-lichtfeld` public), before the release is created; then it publishes the docs site to GitHub Pages (by hand only with "Publish the documentation";
+  0.5.0's run 46099629137 created `splatme-node-lichtfeld` public), before the release is created; then it merges the tag into the `docs` branch and publishes it (by hand only with "Publish the documentation";
   a run by hand builds every image too, without pushing them, before the docs deploy: OpenSplat's about 30
-  minutes). A change to either Dockerfile, `node/legacy.args` or `node/splatnode.py` needs a new `VERSION` there: a version's image is built
+  minutes; `docs.yml` alone publishes in about 2). A change to either Dockerfile, `node/legacy.args` or `node/splatnode.py` needs a new `VERSION` there: a version's image is built
   once, and carries a hash of its Dockerfile and `splatnode.py`, so a release whose node changed under a published version fails. Never add a
-  push or pull-request trigger.
+  push or pull-request trigger (`docs.yml`'s push trigger, on the `docs` branch only, is the user's decision,
+  2026-12-22).
 - **Each release's entry in WebODM's plugin directory** (the release zip's URL and SHA-256 appended to
   WebODM-Plugins' `directory.json`) is a branch pushed to the user's fork, `WinuxNomacs/WebODM-Plugins`, from
   upstream's `main`, with the user's approval; the user reviews it and opens the pull request on GitHub.
@@ -125,8 +126,16 @@ it short; edit in place.
   and the admin page's links into them (`templates/node.html`). `.venv/bin/zensical build` is strict (a broken
   link or anchor fails it, but not a list item swallowed by the paragraph above it: a bullet after an indented
   paragraph in the item before needs a blank line, so check the rendered page); `.venv/bin/zensical serve`
-  previews on http://localhost:8000. The site is published
-  with each release, so it describes the released version.
+  previews on http://localhost:8000.
+- **The docs are published from the `docs` branch, apart from releases** (`.github/workflows/docs.yml`), so the
+  site describes the released version and a correction needs no release. The branch is the latest release's docs
+  plus corrections; a release merges its tag into it and publishes (`release.yml`'s `docs-branch` and `docs`).
+  A correction (wording, a missing step, a wrong command for what is released) is committed on `docs` (in a
+  worktree), checked (`.venv/bin/zensical build`, the rendered page), then **Claude pushes `docs`, which
+  publishes it, without asking each time, and reports after** (the user's decision, 2026-12-22: the only push
+  Claude makes unasked); then `docs` is merged into `main` (pushing `main` stays the user's). Docs for features not
+  yet released go on `main`, never on `docs`. A push to `docs` that changes only other files publishes nothing.
+  The workflow refuses a `docs` branch without the latest release tag.
 - **Names in the UI are in Title Case**: headings, buttons, menu items and setting names ("Train Splats");
   descriptions and messages are sentences. Articles, conjunctions and prepositions of three letters or fewer are
   lower case unless first ("Set Up a Splat Node", "Crop to Boundary"); longer ones are capitalised ("New Task With
